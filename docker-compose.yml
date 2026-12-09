@@ -1,0 +1,14 @@
+services:
+  gallerytocbx:
+    image: 你的DockerHub用户名/gallerytocbx-web:latest
+    container_name: gallerytocbx
+    restart: unless-stopped
+    ports:
+      - "8781:8781"
+    environment:
+      - APP_PASSWORD=改成你自己的访问密码
+    volumes:
+      # 左边改成 iStoreOS 上你想保存漫画的真实路径，右边 /data 不要改
+      - /mnt/sda1/Comics:/data
+      - ./config:/config
+    shm_size: "1gb"

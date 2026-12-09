@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gallery → CBX</title>
+<style>
+  :root {
+    --bg: #f4f6f8; --card: #ffffff; --text: #1f2933; --muted: #6b7785; --line: #dde2e8;
+    --accent: #2fae5f; --accent-dark: #1e8048; --danger: #d64545; --warn: #d98a1c; --log: #fbfcfd;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14181d; --card: #1c2229; --text: #e6eaee; --muted: #8b97a4; --line: #2b343d; --log: #12161a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei UI", system-ui, sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .logo { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(#34b262, #1e8048); display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 22px; }
+  h1 { font-size: 20px; margin: 0; flex: 1; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 7px 14px; border-radius: 8px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.primary:hover { background: var(--accent-dark); }
+  button.danger:hover { border-color: var(--danger); color: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .add { display: flex; gap: 8px; }
+  .add input { flex: 1; }
+  input[type=text], input[type=number] { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--text); min-width: 0; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .job-top { display: flex; gap: 10px; align-items: flex-start; }
+  .job-title { flex: 1; font-weight: 600; word-break: break-all; }
+  .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .badge.running { color: var(--accent); border-color: var(--accent); }
+  .badge.waiting { color: var(--warn); border-color: var(--warn); }
+  .badge.error { color: var(--danger); border-color: var(--danger); }
+  .badge.done { color: var(--accent-dark); border-color: var(--accent-dark); }
+  .bar { height: 8px; background: var(--line); border-radius: 99px; overflow: hidden; margin: 10px 0 6px; }
+  .bar > div { height: 100%; background: var(--accent); transition: width .4s; }
+  .job-meta { display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 13px; }
+  .job-meta .msg { flex: 1; word-break: break-all; }
+  .actions { display: flex; gap: 6px; }
+  .actions button { padding: 4px 10px; font-size: 13px; }
+  .empty { text-align: center; color: var(--muted); padding: 26px 0; }
+  pre#log { margin: 0; max-height: 280px; overflow: auto; background: var(--log); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12.5px/1.55 Consolas, monospace; white-space: pre-wrap; word-break: break-all; }
+  h2 { font-size: 14px; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+  .dirline { color: var(--muted); font-size: 13px; margin: 2px 0 12px; word-break: break-all; }
+
+  .modal { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 10; }
+  .modal.show { display: flex; }
+  .dialog { background: var(--card); border-radius: 14px; width: 100%; max-width: 520px; max-height: 92vh; overflow: auto; padding: 18px; border: 1px solid var(--line); }
+  .dialog h3 { margin: 0 0 14px; }
+  label.f { display: block; margin: 12px 0 4px; font-size: 13px; color: var(--muted); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  .row input[type=text] { flex: 1; }
+  .row input[type=number] { width: 90px; }
+  .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .err { color: var(--danger); font-size: 13px; min-height: 18px; margin-top: 8px; }
+  .browser { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-top: 8px; display: none; }
+  .browser.show { display: block; }
+  .browser .cur { font-size: 13px; color: var(--muted); word-break: break-all; margin-bottom: 6px; }
+  .dirs { max-height: 200px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .dirs div { padding: 7px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .dirs div:last-child { border-bottom: 0; }
+  .dirs div:hover { background: rgba(47,174,95,.12); }
+  .browser .btns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .chk { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">E</div>
+    <h1>Gallery → CBX</h1>
+    <button id="btnSettings">设置</button>
+  </header>
+
+  <div class="card">
+    <div class="add">
+      <input type="text" id="url" placeholder="粘贴画廊地址，例如 https://e-hentai.org/g/4224959/568264dcc4/">
+      <button class="primary" id="btnAdd">添加</button>
+    </div>
+    <div class="dirline" id="dirline"></div>
+    <div class="err" id="addErr"></div>
+  </div>
+
+  <div id="jobs"></div>
+
+  <div class="card">
+    <h2>日志</h2>
+    <pre id="log"></pre>
+  </div>
+</div>
+
+<div class="modal" id="modal">
+  <div class="dialog">
+    <h3>设置</h3>
+
+    <label class="f">保存目录（必须在容器的 <span id="rootName">/data</span> 之内）</label>
+    <div class="row">
+      <input type="text" id="sSaveDir">
+      <button id="btnBrowse">浏览…</button>
+    </div>
+    <div class="browser" id="browser">
+      <div class="cur" id="bCur"></div>
+      <div class="dirs" id="bDirs"></div>
+      <div class="btns">
+        <button id="bUp">上一级</button>
+        <button id="bNew">新建文件夹</button>
+        <button class="primary" id="bPick">选择此目录</button>
+      </div>
+    </div>
+
+    <label class="f">每张图片之间随机等待（秒）</label>
+    <div class="row">
+      <input type="number" id="sMin" min="1" max="120"> <span>到</span> <input type="number" id="sMax" min="1" max="120">
+    </div>
+
+    <label class="f">触发限流后自动继续的等待时间（分钟，0 表示不自动继续）</label>
+    <div class="row"><input type="number" id="sAuto" min="0" max="1440"></div>
+
+    <label class="chk"><input type="checkbox" id="sDel"> 校验通过后删除临时图片</label>
+
+    <div class="err" id="sErr"></div>
+    <div class="foot">
+      <button id="sCancel">取消</button>
+      <button class="primary" id="sSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STATUS = { queued: '排队中', running: '下载中', paused: '已暂停', waiting: '限流等待中', done: '已完成', error: '出错' };
+
+async function api(path, opt) {
+  const r = await fetch(path, opt);
+  if (!r.ok) {
+    let m = r.statusText;
+    try { m = (await r.json()).error || m; } catch {}
+    throw new Error(m);
+  }
+  const t = await r.text();
+  return t ? JSON.parse(t) : null;
+}
+const post = (p, b) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: b === undefined ? undefined : JSON.stringify(b) });
+
+let settings = null, dataDir = '/data', modalOpen = false;
+
+async function refresh() {
+  try {
+    const s = await api('/api/state');
+    settings = s.settings; dataDir = s.dataDir;
+    $('#dirline').textContent = '保存目录：' + settings.saveDir;
+    renderJobs(s.jobs);
+    renderLog(s.logs);
+  } catch (e) { /* 网络抖动时忽略 */ }
+}
+
+function renderJobs(jobs) {
+  const box = $('#jobs');
+  if (!jobs.length) { box.innerHTML = '<div class="card empty">还没有任务，粘贴画廊地址后点“添加”。</div>'; return; }
+  box.innerHTML = jobs.map(j => {
+    const pct = j.total ? Math.round(j.done * 100 / j.total) : 0;
+    let btns = '';
+    if (j.status === 'running' || j.status === 'waiting' || j.status === 'queued') btns += `<button data-a="pause" data-id="${j.id}">暂停</button>`;
+    if (j.status === 'paused' || j.status === 'error') btns += `<button class="primary" data-a="resume" data-id="${j.id}">继续</button>`;
+    if (j.status !== 'running' && j.status !== 'waiting') btns += `<button class="danger" data-a="remove" data-id="${j.id}" data-st="${j.status}">移除</button>`;
+    return `<div class="card">
+      <div class="job-top"><div class="job-title">${esc(j.title)}</div><span class="badge ${j.status}">${STATUS[j.status] || j.status}</span></div>
+      <div class="bar"><div style="width:${j.status === 'done' ? 100 : pct}%"></div></div>
+      <div class="job-meta"><span>${j.done} / ${j.total || '?'}</span><span class="msg">${esc(j.message)}</span><div class="actions">${btns}</div></div>
+    </div>`;
+  }).join('');
+}
+
+function renderLog(lines) {
+  const el = $('#log');
+  const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+  el.textContent = lines.join('\n');
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+$('#jobs').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const id = b.dataset.id, a = b.dataset.a;
+  try {
+    if (a === 'remove') {
+      const msg = b.dataset.st === 'done' ? '只移除这条记录，已生成的 CBX 文件不会删除。' : '移除后会同时删除已下载的临时图片，确定吗？';
+      if (!confirm(msg)) return;
+    }
+    await post(`/api/jobs/${id}/${a}`);
+    refresh();
+  } catch (err) { alert(err.message); }
+});
+
+async function addJob() {
+  $('#addErr').textContent = '';
+  const url = $('#url').value.trim();
+  if (!url) return;
+  try { await post('/api/jobs', { url }); $('#url').value = ''; refresh(); }
+  catch (e) { $('#addErr').textContent = e.message; }
+}
+$('#btnAdd').onclick = addJob;
+$('#url').addEventListener('keydown', e => { if (e.key === 'Enter') addJob(); });
+
+/* ── 设置 ── */
+function openSettings() {
+  if (!settings) return;
+  $('#sSaveDir').value = settings.saveDir;
+  $('#sMin').value = settings.minDelay;
+  $('#sMax').value = settings.maxDelay;
+  $('#sAuto').value = settings.autoResumeMinutes;
+  $('#sDel').checked = settings.deleteTemp;
+  $('#rootName').textContent = dataDir;
+  $('#sErr').textContent = '';
+  $('#browser').classList.remove('show');
+  $('#modal').classList.add('show');
+}
+function closeSettings() { $('#modal').classList.remove('show'); }
+$('#btnSettings').onclick = openSettings;
+$('#sCancel').onclick = closeSettings;
+$('#sSave').onclick = async () => {
+  try {
+    await post('/api/settings', {
+      saveDir: $('#sSaveDir').value.trim(),
+      minDelay: +$('#sMin').value, maxDelay: +$('#sMax').value,
+      autoResumeMinutes: +$('#sAuto').value, deleteTemp: $('#sDel').checked
+    });
+    closeSettings(); refresh();
+  } catch (e) { $('#sErr').textContent = e.message; }
+};
+
+/* ── 目录浏览 ── */
+let bPath = '', bParent = null;
+async function browse(path) {
+  try {
+    const d = await api('/api/dirs?path=' + encodeURIComponent(path));
+    bPath = d.path; bParent = d.parent;
+    $('#bCur').textContent = d.path;
+    $('#bUp').disabled = !d.parent;
+    $('#bDirs').innerHTML = d.dirs.length
+      ? d.dirs.map(n => `<div data-n="${esc(n)}">📁 ${esc(n)}</div>`).join('')
+      : '<div style="color:var(--muted);cursor:default">（没有子文件夹）</div>';
+    $('#sErr').textContent = '';
+  } catch (e) { $('#sErr').textContent = e.message; }
+}
+$('#btnBrowse').onclick = () => { $('#browser').classList.add('show'); browse($('#sSaveDir').value.trim() || dataDir); };
+$('#bDirs').addEventListener('click', e => {
+  const d = e.target.closest('div[data-n]'); if (!d) return;
+  browse(bPath.replace(/\/$/, '') + '/' + d.dataset.n);
+});
+$('#bUp').onclick = () => { if (bParent) browse(bParent); };
+$('#bNew').onclick = async () => {
+  const name = prompt('新文件夹名称：'); if (!name) return;
+  try { await post('/api/mkdir', { path: bPath, name }); browse(bPath); }
+  catch (e) { $('#sErr').textContent = e.message; }
+};
+$('#bPick').onclick = () => { $('#sSaveDir').value = bPath; $('#browser').classList.remove('show'); };
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
