@@ -66,14 +66,40 @@
   .dirs div:hover { background: rgba(47,174,95,.12); }
   .browser .btns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
   .chk { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
+
+  #appShell[hidden] { display: none; }
+  .login-screen { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 22px; background: radial-gradient(circle at 50% 0%, rgba(47,174,95,.16), transparent 42%), var(--bg); }
+  .login-card { width: 100%; max-width: 390px; padding: 30px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 24px 70px rgba(0,0,0,.18); }
+  .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  .login-brand .logo { width: 48px; height: 48px; font-size: 25px; }
+  .login-card h2 { color: var(--text); font-size: 22px; margin: 0 0 5px; }
+  .login-subtitle { color: var(--muted); font-size: 13px; margin-bottom: 22px; }
+  .login-label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 7px; }
+  .login-input { width: 100%; padding: 12px 13px !important; font-size: 15px !important; }
+  .login-submit { width: 100%; padding: 11px 14px; margin-top: 15px; }
+  .login-error { color: var(--danger); font-size: 13px; min-height: 20px; margin-top: 9px; }
+  .login-foot { color: var(--muted); text-align: center; font-size: 12px; margin-top: 22px; }
+  #btnLogout { font-size: 13px; }
 </style>
 </head>
 <body>
-<div class="wrap">
+<div class="login-screen" id="loginScreen">
+  <form class="login-card" id="loginForm">
+    <div class="login-brand"><div class="logo">E</div><div><h2>欢迎使用 GTB</h2><div class="login-subtitle" style="margin:3px 0 0">Gallery → CBX</div></div></div>
+    <label class="login-label" for="loginPassword">访问密码</label>
+    <input class="login-input" type="password" id="loginPassword" autocomplete="current-password" placeholder="请输入访问密码" required>
+    <button class="primary login-submit" id="loginSubmit" type="submit">登录</button>
+    <div class="login-error" id="loginError" role="alert"></div>
+    <div class="login-foot">安全连接 · 本地媒体处理服务</div>
+  </form>
+</div>
+
+<div class="wrap" id="appShell" hidden>
   <header>
     <div class="logo">E</div>
     <h1>Gallery → CBX</h1>
     <button id="btnSettings">设置</button>
+    <button id="btnLogout">退出登录</button>
   </header>
 
   <div class="card">
@@ -149,14 +175,58 @@ const post = (p, b) => api(p, { method: 'POST', headers: { 'Content-Type': 'appl
 
 let settings = null, dataDir = '/data', modalOpen = false;
 
+function showApp() {
+  $('#loginScreen').style.display = 'none';
+  $('#appShell').hidden = false;
+}
+function showLogin(message = '') {
+  $('#appShell').hidden = true;
+  $('#loginScreen').style.display = 'flex';
+  $('#loginError').textContent = message;
+  setTimeout(() => $('#loginPassword').focus(), 0);
+}
+
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const button = $('#loginSubmit');
+  button.disabled = true;
+  $('#loginError').textContent = '';
+  try {
+    const r = await fetch('/api/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: $('#loginPassword').value })
+    });
+    if (!r.ok) {
+      let message = '密码不正确，请重试。';
+      try { message = (await r.json()).error || message; } catch {}
+      throw new Error(message);
+    }
+    $('#loginPassword').value = '';
+    showApp();
+    await refresh();
+  } catch (err) {
+    $('#loginError').textContent = err.message || '登录失败，请稍后重试。';
+    $('#loginPassword').select();
+  } finally { button.disabled = false; }
+});
+
+$('#btnLogout').onclick = async () => {
+  try { await fetch('/api/logout', { method: 'POST' }); } catch {}
+  showLogin('已退出登录。');
+};
+
 async function refresh() {
   try {
     const s = await api('/api/state');
+    showApp();
     settings = s.settings; dataDir = s.dataDir;
     $('#dirline').textContent = '保存目录：' + settings.saveDir;
     renderJobs(s.jobs);
     renderLog(s.logs);
-  } catch (e) { /* 网络抖动时忽略 */ }
+  } catch (e) {
+    if (/401|unauthorized|登录已失效/i.test(String(e.message))) showLogin();
+    /* 网络抖动时忽略 */
+  }
 }
 
 function renderJobs(jobs) {

@@ -13,37 +13,60 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://0.0.0.0:" + (Environment.GetEnvironmentVariable("PORT") ?? "8781"));
 var app = builder.Build();
 
-// 可选访问密码（环境变量 APP_PASSWORD）：浏览器会弹出登录框，用户名随意
+// 可选访问密码（环境变量 APP_PASSWORD）。启用时使用站内登录页和 HttpOnly Cookie。
 var password = Environment.GetEnvironmentVariable("APP_PASSWORD");
-if (!string.IsNullOrEmpty(password))
-{
-    var expected = Encoding.UTF8.GetBytes(password);
-    app.Use(async (ctx, next) =>
-    {
-        bool ok = false;
-        var h = ctx.Request.Headers.Authorization.ToString();
-        if (h.StartsWith("Basic ", StringComparison.OrdinalIgnoreCase))
-        {
-            try
-            {
-                var raw = Encoding.UTF8.GetString(Convert.FromBase64String(h.Substring(6)));
-                var got = Encoding.UTF8.GetBytes(raw.Substring(raw.IndexOf(':') + 1));
-                ok = got.Length == expected.Length && CryptographicOperations.FixedTimeEquals(got, expected);
-            }
-            catch { }
-        }
-        if (!ok)
-        {
-            ctx.Response.Headers.WWWAuthenticate = "Basic realm=\"GalleryToCbx\"";
-            ctx.Response.StatusCode = 401;
-            return;
-        }
-        await next();
-    });
-}
+var authEnabled = !string.IsNullOrEmpty(password);
+var sessionToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+const string authCookieName = "gtb_auth";
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+
+// 登录接口不需要预先认证；密码不写入 Cookie，只签发随机会话令牌。
+app.MapPost("/api/login", (LoginReq r, HttpContext ctx) =>
+{
+    if (!authEnabled) return Results.Ok(new { authenticated = true });
+    var supplied = Encoding.UTF8.GetBytes(r.Password ?? "");
+    var expected = Encoding.UTF8.GetBytes(password!);
+    if (supplied.Length != expected.Length || !CryptographicOperations.FixedTimeEquals(supplied, expected))
+        return Results.Json(new { error = "密码不正确，请重试。" }, statusCode: 401);
+
+    ctx.Response.Cookies.Append(authCookieName, sessionToken, new CookieOptions
+    {
+        HttpOnly = true,
+        Secure = ctx.Request.IsHttps,
+        SameSite = SameSiteMode.Strict,
+        Path = "/",
+        IsEssential = true,
+        Expires = DateTimeOffset.UtcNow.AddHours(12)
+    });
+    return Results.Ok(new { authenticated = true });
+});
+
+app.MapPost("/api/logout", (HttpContext ctx) =>
+{
+    ctx.Response.Cookies.Delete(authCookieName, new CookieOptions { Path = "/", SameSite = SameSiteMode.Strict });
+    return Results.Ok();
+});
+
+// 静态登录页保持可访问；其余 API 在密码启用时必须携带有效会话 Cookie。
+app.Use(async (ctx, next) =>
+{
+    if (authEnabled && ctx.Request.Path.StartsWithSegments("/api") &&
+        !ctx.Request.Path.StartsWithSegments("/api/login"))
+    {
+        var supplied = ctx.Request.Cookies[authCookieName] ?? "";
+        var a = Encoding.UTF8.GetBytes(supplied);
+        var b = Encoding.UTF8.GetBytes(sessionToken);
+        if (a.Length != b.Length || !CryptographicOperations.FixedTimeEquals(a, b))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await ctx.Response.WriteAsJsonAsync(new { error = "登录已失效，请重新登录。" });
+            return;
+        }
+    }
+    await next();
+});
 
 var mgr = new JobManager();
 mgr.Start();
@@ -116,6 +139,7 @@ app.Run();
 // ───────────────────────── 基础类型 ─────────────────────────
 
 record AddReq(string Url);
+record LoginReq(string Password);
 record MkdirReq(string Path, string Name);
 
 static class Cfg
