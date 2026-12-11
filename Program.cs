@@ -13,21 +13,24 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://0.0.0.0:" + (Environment.GetEnvironmentVariable("PORT") ?? "8781"));
 var app = builder.Build();
 
-// 可选访问密码（环境变量 APP_PASSWORD）。启用时使用站内登录页和 HttpOnly Cookie。
+// GTB 独立网页登录：保留原 APP_PASSWORD + HttpOnly Cookie 会话机制。
+// CBWeb 服务端调用 API 时，使用独立 GTB_SERVICE_TOKEN；两种凭据互不替代。
 var password = Environment.GetEnvironmentVariable("APP_PASSWORD");
-var authEnabled = !string.IsNullOrEmpty(password);
+if (string.IsNullOrWhiteSpace(password))
+    throw new InvalidOperationException("APP_PASSWORD must be configured for the GTB LAN management UI.");
+var serviceToken = Environment.GetEnvironmentVariable("GTB_SERVICE_TOKEN") ?? "";
+if (serviceToken.Length < 32)
+    throw new InvalidOperationException("GTB_SERVICE_TOKEN must be configured with at least 32 characters.");
 var sessionToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 const string authCookieName = "gtb_auth";
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
-// 登录接口不需要预先认证；密码不写入 Cookie，只签发随机会话令牌。
 app.MapPost("/api/login", (LoginReq r, HttpContext ctx) =>
 {
-    if (!authEnabled) return Results.Ok(new { authenticated = true });
     var supplied = Encoding.UTF8.GetBytes(r.Password ?? "");
-    var expected = Encoding.UTF8.GetBytes(password!);
+    var expected = Encoding.UTF8.GetBytes(password);
     if (supplied.Length != expected.Length || !CryptographicOperations.FixedTimeEquals(supplied, expected))
         return Results.Json(new { error = "密码不正确，请重试。" }, statusCode: 401);
 
@@ -49,24 +52,38 @@ app.MapPost("/api/logout", (HttpContext ctx) =>
     return Results.Ok();
 });
 
-// 静态登录页保持可访问；其余 API 在密码启用时必须携带有效会话 Cookie。
+// API 接受两种独立认证方式：浏览器管理网页使用 Cookie；CBWeb 后端使用 Service Token。
 app.Use(async (ctx, next) =>
 {
-    if (authEnabled && ctx.Request.Path.StartsWithSegments("/api") &&
-        !ctx.Request.Path.StartsWithSegments("/api/login"))
+    if (ctx.Request.Path == "/health" || !ctx.Request.Path.StartsWithSegments("/api") ||
+        ctx.Request.Path.StartsWithSegments("/api/login"))
     {
-        var supplied = ctx.Request.Cookies[authCookieName] ?? "";
-        var a = Encoding.UTF8.GetBytes(supplied);
-        var b = Encoding.UTF8.GetBytes(sessionToken);
-        if (a.Length != b.Length || !CryptographicOperations.FixedTimeEquals(a, b))
-        {
-            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-            await ctx.Response.WriteAsJsonAsync(new { error = "登录已失效，请重新登录。" });
-            return;
-        }
+        await next();
+        return;
+    }
+
+    var suppliedServiceToken = ctx.Request.Headers["X-GTB-Service-Token"].ToString();
+    var serviceBytes = Encoding.UTF8.GetBytes(suppliedServiceToken);
+    var expectedServiceBytes = Encoding.UTF8.GetBytes(serviceToken);
+    var serviceAuthorized = serviceBytes.Length == expectedServiceBytes.Length &&
+        CryptographicOperations.FixedTimeEquals(serviceBytes, expectedServiceBytes);
+
+    var suppliedCookie = ctx.Request.Cookies[authCookieName] ?? "";
+    var cookieBytes = Encoding.UTF8.GetBytes(suppliedCookie);
+    var expectedCookieBytes = Encoding.UTF8.GetBytes(sessionToken);
+    var browserAuthorized = cookieBytes.Length == expectedCookieBytes.Length &&
+        CryptographicOperations.FixedTimeEquals(cookieBytes, expectedCookieBytes);
+
+    if (!serviceAuthorized && !browserAuthorized)
+    {
+        ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await ctx.Response.WriteAsJsonAsync(new { error = "登录已失效或服务认证失败，请重新登录。" });
+        return;
     }
     await next();
 });
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "gallerytocbx" }));
 
 var mgr = new JobManager();
 mgr.Start();
@@ -138,13 +155,13 @@ app.Run();
 
 // ───────────────────────── 基础类型 ─────────────────────────
 
-record AddReq(string Url);
 record LoginReq(string Password);
+record AddReq(string Url);
 record MkdirReq(string Path, string Name);
 
 static class Cfg
 {
-    public static string DataDir = Environment.GetEnvironmentVariable("DATA_DIR") ?? "/data";
+    public static string DataDir = Environment.GetEnvironmentVariable("DATA_DIR") ?? "/staging";
     public static string ConfigDir = Environment.GetEnvironmentVariable("CONFIG_DIR") ?? "/config";
 
     /// <summary>只允许落在数据根目录（/data）之内，防止路径穿越。</summary>

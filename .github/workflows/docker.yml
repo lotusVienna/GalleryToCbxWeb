@@ -1,40 +1,47 @@
-name: Build and Push to Docker Hub
+name: GTB CI and Docker
 
 on:
   push:
-    branches:
-      - main
-    paths-ignore:
-      - '**.md'
+    branches: [main]
+    tags: ["gtb-v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: docker-build
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  docker:
+    name: Build and publish GTB image
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
       - uses: docker/setup-buildx-action@v3
-
-      - uses: docker/login-action@v3
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: lotusvienna/gallerytocbx-web
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+      - name: Login to Docker Hub
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/gtb-v'))
+        uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - uses: docker/build-push-action@v6
+      - name: Build and publish
+        uses: docker/build-push-action@v6
         with:
           context: .
+          file: ./Dockerfile
           platforms: linux/amd64
-          push: true
+          push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/gtb-v')) }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/gallerytocbx-web:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/gallerytocbx-web:1.0.${{ github.run_number }}
