@@ -43,3 +43,8 @@ No deployment or startup helper script is required. Compose reads `COMPOSE_FILE`
 - Do not run `docker compose down -v` unless you intentionally want to delete named volumes.
 - Restrict port `8781` to trusted LAN clients. Do not expose the GTB management UI to the public Internet or Cloudflare Tunnel.
 - The iStoreOS `/mnt:/host-mnt:rw` mount grants broad read/write access. Use it only on the intended iStoreOS host and keep application path validation enabled.
+
+
+### iStoreOS directory browser
+
+The iStoreOS Compose overlay authorizes two directory roots: `/staging` (default download location) and `/host-mnt` (the host `/mnt` bind mount). The directory picker shows both roots as navigation choices. On standalone Linux, `/host-mnt` is not shown unless it is explicitly mounted and added to `BROWSE_ROOTS`. Access is limited to configured roots; symbolic-link traversal is rejected.

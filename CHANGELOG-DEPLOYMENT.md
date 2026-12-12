@@ -38,3 +38,17 @@ The Settings UI uses the generic label “Service Access Token”. The current b
 - The password is stored as a salted PBKDF2 hash in persistent configuration. Subsequent visits use the normal login screen.
 - Existing installations with a previously initialized password remain on the existing authentication flow; legacy `MustChangePassword` state remains supported.
 - Daily deployment remains exactly `docker compose pull` followed by `docker compose up -d`.
+
+## Authentication hardening follow-up
+
+- First-run setup status is read through the auth store lock.
+- Administrator initialization is one-time and serialized; concurrent/repeated setup attempts cannot replace the password.
+- Existing auth state is no longer silently overwritten when it is malformed or incomplete. Existing password data is preserved while missing Service Token hash data is migrated.
+- Auth state writes use a flushed temporary file followed by atomic replacement.
+- No temporary administrator password is generated or printed.
+- Validation remains pending: no .NET SDK or Docker engine is available in this editing environment.
+
+
+### iStoreOS directory browser
+
+The iStoreOS Compose overlay authorizes two directory roots: `/staging` (default download location) and `/host-mnt` (the host `/mnt` bind mount). The directory picker shows both roots as navigation choices. On standalone Linux, `/host-mnt` is not shown unless it is explicitly mounted and added to `BROWSE_ROOTS`. Access is limited to configured roots; symbolic-link traversal is rejected.

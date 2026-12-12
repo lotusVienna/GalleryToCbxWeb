@@ -21,12 +21,14 @@ const string authCookieName = "gtb_auth";
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
-app.MapGet("/api/setup/status", () => Results.Ok(new { setupRequired = string.IsNullOrWhiteSpace(authState.PasswordHash) }));
+app.MapGet("/api/setup/status", () => Results.Ok(new { setupRequired = !AuthStore.IsInitialized(authState) }));
 
+// One-time bootstrap endpoint. The store performs the initialized check and write
+// under the same process-wide lock, so concurrent requests cannot both claim setup.
 app.MapPost("/api/setup", (SetupReq r, HttpContext ctx) =>
 {
     if (!AuthStore.TryInitializePassword(authState, r.Password ?? ""))
-        return Results.BadRequest(new { error = "密码至少需要 12 个字符，且管理员账户可能已经初始化。" });
+        return Results.Conflict(new { error = "初始化已完成，或密码不符合至少 12 个字符的要求。请刷新页面并登录。" });
     ctx.Response.Cookies.Append(authCookieName, sessionToken, new CookieOptions
     {
         HttpOnly = true, Secure = ctx.Request.IsHttps, SameSite = SameSiteMode.Strict,
@@ -218,42 +220,74 @@ static class AuthStore
 {
     private static readonly string StatePath = Path.Combine(Cfg.ConfigDir, "auth-state.json");
     private const int Iterations = 310000;
+    private static readonly object StateLock = new();
+
+    public static bool IsInitialized(AuthState state)
+    {
+        lock (StateLock) return !string.IsNullOrWhiteSpace(state.PasswordHash);
+    }
 
     public static AuthState LoadOrCreate()
     {
-        Directory.CreateDirectory(Cfg.ConfigDir);
-        if (File.Exists(StatePath))
+        lock (StateLock)
         {
-            var existing = JsonSerializer.Deserialize<AuthState>(File.ReadAllText(StatePath));
-            if (existing != null && !string.IsNullOrWhiteSpace(existing.PasswordHash) && !string.IsNullOrWhiteSpace(existing.ServiceTokenHash)) return existing;
-        }
-        var state = new AuthState();
-        SetServiceTokenHash(state, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());
-        Save(state);
-        return state;
-    }
+            Directory.CreateDirectory(Cfg.ConfigDir);
+            if (File.Exists(StatePath))
+            {
+                // Never silently replace an unreadable or partial auth file: doing so
+                // could reset credentials or invalidate a still-valid Service Token.
+                var existing = JsonSerializer.Deserialize<AuthState>(File.ReadAllText(StatePath));
+                if (existing == null) throw new InvalidDataException("GTB auth-state.json is empty or invalid; refusing to overwrite authentication data.");
 
-    private static readonly object SetupLock = new();
+                // Upgrade older state files in place while preserving the admin password.
+                // If a legacy file has no token hash, create a new token hash; the plaintext
+                // token is never logged or returned during startup and can be rotated in Settings.
+                if (string.IsNullOrWhiteSpace(existing.ServiceTokenHash))
+                {
+                    SetServiceTokenHash(existing, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());
+                    Save(existing);
+                }
+                return existing;
+            }
+
+            var state = new AuthState();
+            SetServiceTokenHash(state, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());
+            Save(state);
+            return state;
+        }
+    }
 
     public static bool TryInitializePassword(AuthState state, string password)
     {
-        lock (SetupLock)
+        lock (StateLock)
         {
             if (!string.IsNullOrWhiteSpace(state.PasswordHash) || string.IsNullOrWhiteSpace(password) || password.Length < 12)
                 return false;
+            var oldSalt = state.PasswordSalt;
+            var oldHash = state.PasswordHash;
+            var oldMustChange = state.MustChangePassword;
             SetPassword(state, password);
             state.MustChangePassword = false;
-            Save(state);
-            return true;
+            try { Save(state); return true; }
+            catch
+            {
+                state.PasswordSalt = oldSalt;
+                state.PasswordHash = oldHash;
+                state.MustChangePassword = oldMustChange;
+                throw;
+            }
         }
     }
 
     public static void SetPassword(AuthState state, string password)
     {
-        var salt = RandomNumberGenerator.GetBytes(16);
-        var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
-        state.PasswordSalt = Convert.ToBase64String(salt);
-        state.PasswordHash = Convert.ToBase64String(hash);
+        lock (StateLock)
+        {
+            var salt = RandomNumberGenerator.GetBytes(16);
+            var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
+            state.PasswordSalt = Convert.ToBase64String(salt);
+            state.PasswordHash = Convert.ToBase64String(hash);
+        }
     }
 
     public static bool VerifyPassword(AuthState state, string password)
@@ -288,10 +322,13 @@ static class AuthStore
 
     public static string RegenerateServiceToken(AuthState state)
     {
-        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-        SetServiceTokenHash(state, token);
-        Save(state);
-        return token;
+        lock (StateLock)
+        {
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            SetServiceTokenHash(state, token);
+            Save(state);
+            return token;
+        }
     }
 
     public static bool CookieMatches(HttpContext ctx, string name, string expected)
@@ -303,11 +340,21 @@ static class AuthStore
 
     public static void Save(AuthState state)
     {
-        Directory.CreateDirectory(Cfg.ConfigDir);
-        var tmp = StatePath + ".tmp";
-        File.WriteAllText(tmp, JsonSerializer.Serialize(state, Json.Opt));
-        File.Move(tmp, StatePath, true);
-        try { File.SetUnixFileMode(StatePath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        lock (StateLock)
+        {
+            Directory.CreateDirectory(Cfg.ConfigDir);
+            var tmp = StatePath + ".tmp";
+            var json = JsonSerializer.Serialize(state, Json.Opt);
+            using (var stream = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+            {
+                writer.Write(json);
+                writer.Flush();
+                stream.Flush(true);
+            }
+            File.Move(tmp, StatePath, true);
+            try { File.SetUnixFileMode(StatePath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+        }
     }
 
 

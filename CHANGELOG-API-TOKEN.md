@@ -1,25 +1,23 @@
-# GTB API Token / 首次登录改造记录
+# GTB API Token / First-run Authentication Change Log
 
-基线：用户上传的 GalleryToCbxWeb.zip。
+Baseline: user-provided GalleryToCbxWeb source, with the deployment changes carried forward from v4.
 
-## 已修改
+## Current behavior
 
-- 使用持久化 auth-state.json 保存密码哈希、Token 哈希和首次改密标志。
-- 首次启动生成随机临时密码并写入首次启动日志一次。
-- 首次登录强制修改密码。
-- Token 使用 256-bit CSPRNG 生成，保存随机盐 + SHA-256 哈希。
-- 下载管理页面设置中加入 Token 重新生成按钮、当前密码确认、一次性展示和复制。
-- `/api/v1/*` 仅 Service Token 认证。
-- 旧管理 API `/api/*` 仅 HttpOnly Cookie 认证。
-- 增加 `/api/v1` 服务接口及中文使用手册。
-- Compose 模板改为 staging/config 独立挂载，并使用 LAN IP 绑定。
+- On a fresh install, GTB creates persistent `auth-state.json` with an empty administrator password and a random Service Access Token hash.
+- The first browser visit displays the administrator setup page. The administrator chooses and confirms a password of at least 12 characters; no temporary password is generated, printed, or required.
+- The setup endpoint is one-time: the initialized-state check and password write are protected by a process-wide lock. A second or concurrent setup attempt cannot replace the first password.
+- Administrator passwords are stored as salted PBKDF2-SHA256 hashes (310,000 iterations).
+- Existing valid authentication state is preserved across restart and upgrade. Older state files missing a Service Token hash are upgraded without discarding an existing administrator password.
+- An unreadable or invalid authentication state file causes startup to fail closed rather than silently replacing credentials.
+- The Service Token is generated with 256-bit cryptographic randomness; only a salted SHA-256 hash is persisted. The plaintext is not emitted during startup. An administrator can rotate it after login; the new value is shown once and immediately invalidates the previous value.
+- `/api/v1/*` accepts only `X-GTB-Service-Token`; management APIs accept only the HttpOnly administrator cookie.
 
-## 未完成 / 未验证
+## Not yet verified
 
-- 未运行 dotnet build：当前执行环境没有 .NET SDK。
-- 未运行 Docker build 或容器测试。
-- 未进行 iStoreOS 实机测试。
-- 未实现 SQLite 下载任务持久化和完整断点续传。
-- 未实现 CB Server 网页配对（属于 CB Server 仓库工作）。
+- .NET build and automated tests.
+- Docker image build and container-level setup/login/token tests.
+- iStoreOS real-host deployment and LAN-only exposure checks.
+- Multi-instance deployment is not supported for first-run setup; run one GTB instance against a given config directory.
 
-因此该 ZIP 是源码开发版本，不是已验收生产版本。
+This is a development source package, not a production-accepted release until the tests above are completed with evidence.

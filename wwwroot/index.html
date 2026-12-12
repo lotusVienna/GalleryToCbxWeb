@@ -59,6 +59,9 @@
   .err { color: var(--danger); font-size: 13px; min-height: 18px; margin-top: 8px; }
   .browser { border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-top: 8px; display: none; }
   .browser.show { display: block; }
+  .browser .roots { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+  .browser .roots button { font-size: 12px; padding: 6px 9px; }
+  .browser .roots button.active { border-color: var(--accent); color: var(--text); }
   .browser .cur { font-size: 13px; color: var(--muted); word-break: break-all; margin-bottom: 6px; }
   .dirs { max-height: 200px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
   .dirs div { padding: 7px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
@@ -159,6 +162,7 @@
       <button id="btnBrowse">浏览…</button>
     </div>
     <div class="browser" id="browser">
+      <div class="roots" id="bRoots"></div>
       <div class="cur" id="bCur"></div>
       <div class="dirs" id="bDirs"></div>
       <div class="btns">
@@ -215,7 +219,7 @@ async function api(path, opt) {
 }
 const post = (p, b) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: b === undefined ? undefined : JSON.stringify(b) });
 
-let settings = null, dataDir = '/staging', browseStartPath = '/staging', modalOpen = false;
+let settings = null, dataDir = '/staging', browseStartPath = '/staging', browseRoots = ['/staging'], modalOpen = false;
 
 function showApp() {
   $('#loginScreen').style.display = 'none';
@@ -330,7 +334,7 @@ async function refresh() {
   try {
     const s = await api('/api/state');
     showApp();
-    settings = s.settings; dataDir = s.dataDir; browseStartPath = s.browseStartPath || dataDir;
+    settings = s.settings; dataDir = s.dataDir; browseStartPath = s.browseStartPath || dataDir; browseRoots = Array.isArray(s.browseRoots) && s.browseRoots.length ? s.browseRoots : [dataDir];
     $('#dirline').textContent = '保存目录：' + settings.saveDir;
     renderJobs(s.jobs);
     renderLog(s.logs);
@@ -419,6 +423,7 @@ async function browse(path) {
   try {
     const d = await api('/api/dirs?path=' + encodeURIComponent(path));
     bPath = d.path; bParent = d.parent;
+    $('#bRoots').innerHTML = browseRoots.map(root => `<button type="button" data-root="${esc(root)}" class="${d.root === root ? 'active' : ''}">${esc(root === '/host-mnt' ? '宿主机 /mnt' : root)}</button>`).join('');
     $('#bCur').textContent = d.path;
     $('#bUp').disabled = !d.parent;
     $('#bDirs').innerHTML = d.dirs.length
@@ -428,6 +433,10 @@ async function browse(path) {
   } catch (e) { $('#sErr').textContent = e.message; }
 }
 $('#btnBrowse').onclick = () => { $('#browser').classList.add('show'); browse(browseStartPath); };
+$('#bRoots').addEventListener('click', e => {
+  const b = e.target.closest('button[data-root]'); if (!b) return;
+  browse(b.dataset.root);
+});
 $('#bDirs').addEventListener('click', e => {
   const d = e.target.closest('div[data-n]'); if (!d) return;
   browse(bPath.replace(/\/$/, '') + '/' + d.dataset.n);

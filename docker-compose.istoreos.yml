@@ -4,7 +4,7 @@ services:
   gallerytocbx:
     environment:
       BROWSE_ROOTS: "/staging;/host-mnt"
-      BROWSE_START_PATH: "/host-mnt"
+      BROWSE_START_PATH: "/staging"
     volumes:
       - ./staging:/staging
       - ./config:/config

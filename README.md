@@ -9,13 +9,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Open `http://SERVER-IP:8781` from a trusted LAN. On first startup, GTB generates a one-time administrator password and prints it once in the container logs:
-
-```bash
-docker logs gallerytocbx
-```
-
-Log in and immediately set a personal password. The initial Service Access Token is generated automatically and can be rotated in Settings. Copy a newly generated token immediately; it is shown only once.
+Open `http://SERVER-IP:8781` from a trusted LAN. On the first visit, GTB displays a one-time administrator setup page. Choose and confirm a password of at least 12 characters; no temporary password is generated or written to logs. After setup, the normal login page is used. The initial Service Access Token is generated automatically as a random value and only its salted hash is persisted; to obtain a usable token, sign in and rotate it in Settings. The newly generated token is shown only once.
 
 ### Persistence
 
@@ -96,3 +90,8 @@ The management web APIs require the HttpOnly login cookie. The `/api/v1/*` servi
 The GitHub Actions workflow builds and publishes `lotusvienna/gallerytocbx-web:latest` for the default branch and tagged releases. A deployment can only `docker compose pull` the newly changed application after that image has been successfully published.
 
 The source package must pass a .NET 8 build, container build, API tests, and iStoreOS acceptance tests before being treated as production-ready. No source-only or static check should be represented as a successful live deployment.
+
+
+### iStoreOS directory browser
+
+The iStoreOS Compose overlay authorizes two directory roots: `/staging` (default download location) and `/host-mnt` (the host `/mnt` bind mount). The directory picker shows both roots as navigation choices. On standalone Linux, `/host-mnt` is not shown unless it is explicitly mounted and added to `BROWSE_ROOTS`. Access is limited to configured roots; symbolic-link traversal is rejected.
