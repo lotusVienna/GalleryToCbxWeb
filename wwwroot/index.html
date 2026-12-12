@@ -85,6 +85,20 @@
 </style>
 </head>
 <body>
+<div class="login-screen" id="setupScreen" style="display:none">
+  <form class="login-card" id="setupForm">
+    <div class="login-brand"><div class="logo">E</div><div><h2>欢迎使用 GTB</h2><div class="login-subtitle" style="margin:3px 0 0">首次使用 · 创建管理员密码</div></div></div>
+    <p class="login-subtitle">这是首次初始化。请设置自己的管理员密码，不需要临时密码。</p>
+    <label class="login-label" for="setupPassword">管理员密码（至少 12 个字符）</label>
+    <input class="login-input" type="password" id="setupPassword" autocomplete="new-password" minlength="12" required>
+    <label class="login-label" for="setupPasswordConfirm" style="margin-top:12px">确认管理员密码</label>
+    <input class="login-input" type="password" id="setupPasswordConfirm" autocomplete="new-password" minlength="12" required>
+    <button class="primary login-submit" id="setupSubmit" type="submit">创建管理员账户</button>
+    <div class="login-error" id="setupError" role="alert"></div>
+    <div class="login-foot">密码仅保存安全哈希 · 请妥善保管</div>
+  </form>
+</div>
+
 <div class="login-screen" id="loginScreen">
   <form class="login-card" id="loginForm">
     <div class="login-brand"><div class="logo">E</div><div><h2>欢迎使用 GTB</h2><div class="login-subtitle" style="margin:3px 0 0">Gallery → CBX</div></div></div>
@@ -139,7 +153,7 @@
   <div class="dialog">
     <h3>设置</h3>
 
-    <label class="f">保存目录（必须在容器的 <span id="rootName">/data</span> 之内）</label>
+    <label class="f">保存目录（可选择已挂载并授权的目录）</label>
     <div class="row">
       <input type="text" id="sSaveDir">
       <button id="btnBrowse">浏览…</button>
@@ -165,15 +179,15 @@
     <label class="chk"><input type="checkbox" id="sDel"> 校验通过后删除临时图片</label>
 
     <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
-    <h3>CB Server 服务连接 Token</h3>
+    <h3>服务访问 Token（Service Access Token）</h3>
     <div class="dirline">Token 只保存哈希，无法再次查看。重新生成后旧 Token 立即失效，新 Token 只显示一次。</div>
     <label class="f">当前登录密码确认</label>
     <input type="password" id="tokenCurrentPassword" class="login-input" autocomplete="current-password" placeholder="输入当前管理密码">
-    <div class="token-actions"><button class="danger" id="btnRegenerateToken" type="button">重新生成 Token</button></div>
+    <div class="token-actions"><button class="danger" id="btnRegenerateToken" type="button">重新生成服务 Token</button></div>
     <div id="newTokenPanel" hidden>
       <div class="token-box" id="newTokenValue"></div>
-      <div class="token-actions"><button class="primary" id="btnCopyToken" type="button">复制新 Token</button></div>
-      <div class="dirline">请立即复制到 CB Server。关闭此页面后无法再次查看。</div>
+      <div class="token-actions"><button class="primary" id="btnCopyToken" type="button">复制服务 Token</button></div>
+      <div class="dirline">请立即复制到需要连接 GTB 的服务中。关闭此页面后无法再次查看。</div>
     </div>
 
     <div class="err" id="sErr"></div>
@@ -201,7 +215,7 @@ async function api(path, opt) {
 }
 const post = (p, b) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: b === undefined ? undefined : JSON.stringify(b) });
 
-let settings = null, dataDir = '/data', modalOpen = false;
+let settings = null, dataDir = '/staging', browseStartPath = '/staging', modalOpen = false;
 
 function showApp() {
   $('#loginScreen').style.display = 'none';
@@ -213,6 +227,36 @@ function showLogin(message = '') {
   $('#loginError').textContent = message;
   setTimeout(() => $('#loginPassword').focus(), 0);
 }
+
+async function initializeAuthScreen() {
+  try {
+    const status = await fetch('/api/setup/status').then(r => r.json());
+    if (status.setupRequired) {
+      $('#loginScreen').style.display = 'none';
+      $('#setupScreen').style.display = 'flex';
+    } else {
+      $('#setupScreen').style.display = 'none';
+      $('#loginScreen').style.display = 'flex';
+    }
+  } catch {
+    $('#loginScreen').style.display = 'flex';
+  }
+}
+
+$('#setupForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const password = $('#setupPassword').value;
+  if (password.length < 12) { $('#setupError').textContent = '密码至少需要 12 个字符。'; return; }
+  if (password !== $('#setupPasswordConfirm').value) { $('#setupError').textContent = '两次输入的密码不一致。'; return; }
+  const button = $('#setupSubmit'); button.disabled = true; $('#setupError').textContent = '';
+  try {
+    const r = await fetch('/api/setup', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password}) });
+    if (!r.ok) { let msg='初始化失败，请刷新页面重试。'; try { msg=(await r.json()).error || msg; } catch {} throw new Error(msg); }
+    $('#setupPassword').value = $('#setupPasswordConfirm').value = '';
+    $('#setupScreen').style.display = 'none'; showApp(); await refresh();
+  } catch (err) { $('#setupError').textContent = err.message || '初始化失败。'; }
+  finally { button.disabled = false; }
+});
 
 $('#loginForm').addEventListener('submit', async e => {
   e.preventDefault();
@@ -269,7 +313,7 @@ $('#btnRegenerateToken').onclick = async () => {
     $('#newTokenValue').textContent = result.token;
     $('#newTokenPanel').hidden = false;
     $('#tokenCurrentPassword').value = '';
-    $('#sErr').textContent = '新 Token 已生成。请立即复制并更新 CB Server 配置。';
+    $('#sErr').textContent = '新服务 Token 已生成。请立即复制并更新对应服务的连接配置。';
   } catch (err) { $('#sErr').textContent = err.message; }
 };
 $('#btnCopyToken').onclick = async () => {
@@ -286,7 +330,7 @@ async function refresh() {
   try {
     const s = await api('/api/state');
     showApp();
-    settings = s.settings; dataDir = s.dataDir;
+    settings = s.settings; dataDir = s.dataDir; browseStartPath = s.browseStartPath || dataDir;
     $('#dirline').textContent = '保存目录：' + settings.saveDir;
     renderJobs(s.jobs);
     renderLog(s.logs);
@@ -351,8 +395,7 @@ function openSettings() {
   $('#sMax').value = settings.maxDelay;
   $('#sAuto').value = settings.autoResumeMinutes;
   $('#sDel').checked = settings.deleteTemp;
-  $('#rootName').textContent = dataDir;
-  $('#sErr').textContent = '';
+    $('#sErr').textContent = '';
   $('#browser').classList.remove('show');
   $('#modal').classList.add('show');
 }
@@ -384,7 +427,7 @@ async function browse(path) {
     $('#sErr').textContent = '';
   } catch (e) { $('#sErr').textContent = e.message; }
 }
-$('#btnBrowse').onclick = () => { $('#browser').classList.add('show'); browse($('#sSaveDir').value.trim() || dataDir); };
+$('#btnBrowse').onclick = () => { $('#browser').classList.add('show'); browse(browseStartPath); };
 $('#bDirs').addEventListener('click', e => {
   const d = e.target.closest('div[data-n]'); if (!d) return;
   browse(bPath.replace(/\/$/, '') + '/' + d.dataset.n);
@@ -397,8 +440,8 @@ $('#bNew').onclick = async () => {
 };
 $('#bPick').onclick = () => { $('#sSaveDir').value = bPath; $('#browser').classList.remove('show'); };
 
-refresh();
-setInterval(refresh, 2000);
+initializeAuthScreen();
+setInterval(() => { if (!$('#appShell').hidden) refresh(); }, 2000);
 </script>
 </body>
 </html>

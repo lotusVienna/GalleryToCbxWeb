@@ -1,0 +1,9 @@
+# Optional example for a generic Linux host. Copy/merge this service override
+# only after deciding which host directory GTB is allowed to access.
+services:
+  gallerytocbx:
+    environment:
+      BROWSE_ROOTS: "/staging;/host-downloads"
+      BROWSE_START_PATH: "/host-downloads"
+    volumes:
+      - /srv/downloads:/host-downloads:rw

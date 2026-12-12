@@ -1,0 +1,18 @@
+# Optional iStoreOS integration overlay.
+# Use with: docker compose -f docker-compose.yml -f docker-compose.istoreos.yml up -d
+services:
+  gallerytocbx:
+    environment:
+      BROWSE_ROOTS: "/staging;/host-mnt"
+      BROWSE_START_PATH: "/host-mnt"
+    volumes:
+      - ./staging:/staging
+      - ./config:/config
+      - /mnt:/host-mnt:rw
+    networks:
+      - comicbox-backend
+
+networks:
+  comicbox-backend:
+    external: true
+    name: comicbox_default

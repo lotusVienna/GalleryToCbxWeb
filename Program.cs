@@ -13,18 +13,27 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://0.0.0.0:" + (Environment.GetEnvironmentVariable("PORT") ?? "8781"));
 var app = builder.Build();
 
-// GTB 认证：首次启动生成临时密码和 Service Token；仅保存哈希。
+// GTB 认证：首次启动不生成临时密码；管理员首次访问网页时自行设置密码。
 var authState = AuthStore.LoadOrCreate();
-if (!string.IsNullOrEmpty(AuthStore.InitialPasswordForThisStart))
-{
-    Console.WriteLine("\n========== GTB FIRST-TIME INITIAL PASSWORD (SHOW ONCE) ==========\n" + AuthStore.InitialPasswordForThisStart + "\n===============================================================\n");
-    AuthStore.InitialPasswordForThisStart = "";
-}
 var sessionToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 const string authCookieName = "gtb_auth";
 
 app.UseDefaultFiles();
 app.UseStaticFiles();
+
+app.MapGet("/api/setup/status", () => Results.Ok(new { setupRequired = string.IsNullOrWhiteSpace(authState.PasswordHash) }));
+
+app.MapPost("/api/setup", (SetupReq r, HttpContext ctx) =>
+{
+    if (!AuthStore.TryInitializePassword(authState, r.Password ?? ""))
+        return Results.BadRequest(new { error = "密码至少需要 12 个字符，且管理员账户可能已经初始化。" });
+    ctx.Response.Cookies.Append(authCookieName, sessionToken, new CookieOptions
+    {
+        HttpOnly = true, Secure = ctx.Request.IsHttps, SameSite = SameSiteMode.Strict,
+        Path = "/", IsEssential = true, Expires = DateTimeOffset.UtcNow.AddHours(12)
+    });
+    return Results.Ok(new { authenticated = true, setupCompleted = true });
+});
 
 app.MapPost("/api/login", (LoginReq r, HttpContext ctx) =>
 {
@@ -62,7 +71,7 @@ app.MapPost("/api/logout", (HttpContext ctx) =>
 app.Use(async (ctx, next) =>
 {
     var path = ctx.Request.Path;
-    if (path == "/health" || path == "/api/login" || path == "/api/change-password" || path == "/api/logout" || !path.StartsWithSegments("/api"))
+    if (path == "/health" || path == "/api/setup/status" || path == "/api/setup" || path == "/api/login" || path == "/api/change-password" || path == "/api/logout" || !path.StartsWithSegments("/api"))
     { await next(); return; }
 
     if (path.StartsWithSegments("/api/v1"))
@@ -98,7 +107,7 @@ app.MapPost("/api/security/token/regenerate", (RegenerateTokenReq r) =>
     if (!AuthStore.VerifyPassword(authState, r.CurrentPassword ?? ""))
         return Results.Json(new { error = "当前登录密码不正确。" }, statusCode: 401);
     var token = AuthStore.RegenerateServiceToken(authState);
-    return Results.Ok(new { token, warning = "此 Token 只显示这一次，请立即复制并保存到 CB Server。旧 Token 已立即失效。" });
+    return Results.Ok(new { token, warning = "此服务访问 Token 只显示这一次，请立即复制并保存到需要连接 GTB 的服务中。旧 Token 已立即失效。" });
 });
 app.MapGet("/api/security/token/status", () => Results.Ok(new { configured = true, message = "Service Token 已配置；出于安全原因不提供再次查看。" }));
 
@@ -111,6 +120,8 @@ app.MapGet("/api/state", () => Results.Json(new
 {
     settings = AppSettings.Current,
     dataDir = Path.GetFullPath(Cfg.DataDir),
+    browseRoots = Cfg.BrowseRoots,
+    browseStartPath = Cfg.BrowseStartPath,
     jobs = mgr.Snapshot(),
     logs = mgr.Logs(200)
 }));
@@ -139,19 +150,21 @@ app.MapPost("/api/settings", (AppSettings s) =>
     catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
 
-app.MapGet("/api/dirs", (string path) =>
+app.MapGet("/api/dirs", (string? path) =>
 {
     try
     {
         string full = Cfg.SafePath(path);
-        string root = Path.GetFullPath(Cfg.DataDir).TrimEnd('/');
-        string parent = full == root ? null : Path.GetDirectoryName(full);
+        string root = Cfg.FindAllowedRoot(full);
+        string? parent = full == root ? null : Path.GetDirectoryName(full);
+        if (parent != null && !Cfg.IsWithinRoot(parent, root)) parent = null;
         var dirs = Directory.GetDirectories(full)
+            .Where(d => !Cfg.ContainsSymlink(full, d))
             .Select(Path.GetFileName)
-            .Where(n => !n.StartsWith("."))
+            .Where(n => !string.IsNullOrEmpty(n) && !n.StartsWith("."))
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
             .ToList();
-        return Results.Json(new { path = full, parent, dirs });
+        return Results.Json(new { path = full, root, parent, dirs });
     }
     catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
@@ -194,6 +207,7 @@ app.Run();
 // ───────────────────────── 基础类型 ─────────────────────────
 
 record LoginReq(string Password);
+record SetupReq(string Password);
 record AddReq(string Url);
 record MkdirReq(string Path, string Name);
 
@@ -204,7 +218,6 @@ static class AuthStore
 {
     private static readonly string StatePath = Path.Combine(Cfg.ConfigDir, "auth-state.json");
     private const int Iterations = 310000;
-    public static string InitialPasswordForThisStart = "";
 
     public static AuthState LoadOrCreate()
     {
@@ -214,13 +227,25 @@ static class AuthStore
             var existing = JsonSerializer.Deserialize<AuthState>(File.ReadAllText(StatePath));
             if (existing != null && !string.IsNullOrWhiteSpace(existing.PasswordHash) && !string.IsNullOrWhiteSpace(existing.ServiceTokenHash)) return existing;
         }
-        var initial = GeneratePassword(20);
-        var state = new AuthState { MustChangePassword = true };
-        SetPassword(state, initial);
+        var state = new AuthState();
         SetServiceTokenHash(state, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());
         Save(state);
-        InitialPasswordForThisStart = initial;
         return state;
+    }
+
+    private static readonly object SetupLock = new();
+
+    public static bool TryInitializePassword(AuthState state, string password)
+    {
+        lock (SetupLock)
+        {
+            if (!string.IsNullOrWhiteSpace(state.PasswordHash) || string.IsNullOrWhiteSpace(password) || password.Length < 12)
+                return false;
+            SetPassword(state, password);
+            state.MustChangePassword = false;
+            Save(state);
+            return true;
+        }
     }
 
     public static void SetPassword(AuthState state, string password)
@@ -285,11 +310,7 @@ static class AuthStore
         try { File.SetUnixFileMode(StatePath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
     }
 
-    private static string GeneratePassword(int length)
-    {
-        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
-        return string.Concat(RandomNumberGenerator.GetBytes(length).Select(b => alphabet[b % alphabet.Length]));
-    }
+
 }
 
 class AuthState
@@ -303,17 +324,66 @@ class AuthState
 
 static class Cfg
 {
-    public static string DataDir = Environment.GetEnvironmentVariable("DATA_DIR") ?? "/staging";
-    public static string ConfigDir = Environment.GetEnvironmentVariable("CONFIG_DIR") ?? "/config";
-
-    /// <summary>只允许落在数据根目录（/data）之内，防止路径穿越。</summary>
-    public static string SafePath(string p)
+    public static string DataDir = Path.GetFullPath(Environment.GetEnvironmentVariable("DATA_DIR") ?? "/staging");
+    public static string ConfigDir = Path.GetFullPath(Environment.GetEnvironmentVariable("CONFIG_DIR") ?? "/config");
+    // Optional additional host paths, configured as a semicolon-separated list.
+    // Example: BROWSE_ROOTS=/staging;/host-mnt
+    public static string[] BrowseRoots => (new[] { DataDir })
+        .Concat((Environment.GetEnvironmentVariable("BROWSE_ROOTS") ?? "")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(Path.GetFullPath))
+        .Distinct(StringComparer.Ordinal)
+        .Where(Directory.Exists)
+        .ToArray();
+    public static string BrowseStartPath
     {
-        string root = Path.GetFullPath(DataDir).TrimEnd('/');
-        string full = Path.GetFullPath(string.IsNullOrWhiteSpace(p) ? root : p).TrimEnd('/');
-        if (full.Length == 0) full = "/";
-        if (full != root && !full.StartsWith(root + "/"))
-            throw new InvalidOperationException("路径必须在 " + root + " 之内（请在容器设置里把服务器目录映射到它）。");
+        get
+        {
+            var requested = Environment.GetEnvironmentVariable("BROWSE_START_PATH");
+            if (!string.IsNullOrWhiteSpace(requested))
+            {
+                try { return SafePath(requested); } catch { }
+            }
+            return DataDir;
+        }
+    }
+
+    public static bool IsWithinRoot(string path, string root)
+    {
+        string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+        string basePath = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+        return full == basePath || full.StartsWith(basePath + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    public static string FindAllowedRoot(string full)
+    {
+        var root = BrowseRoots.FirstOrDefault(r => IsWithinRoot(full, r));
+        if (root == null) throw new InvalidOperationException("路径不在允许浏览的目录范围内。");
+        return root.TrimEnd(Path.DirectorySeparatorChar);
+    }
+
+    // Reject symlink/reparse-point components so a mounted directory cannot escape its configured root.
+    public static bool ContainsSymlink(string root, string full)
+    {
+        string relative = Path.GetRelativePath(root, full);
+        string current = root;
+        if ((File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0) return true;
+        if (relative == ".") return false;
+        foreach (var part in relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            if (!Directory.Exists(current) && !File.Exists(current)) continue;
+            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return true;
+        }
+        return false;
+    }
+
+    public static string SafePath(string? p)
+    {
+        string full = Path.GetFullPath(string.IsNullOrWhiteSpace(p) ? DataDir : p);
+        string root = FindAllowedRoot(full);
+        if (ContainsSymlink(root, full))
+            throw new InvalidOperationException("不允许通过符号链接访问目录。");
         return full;
     }
 }
