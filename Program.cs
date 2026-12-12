@@ -15,10 +15,10 @@ var app = builder.Build();
 
 // GTB 认证：首次启动生成临时密码和 Service Token；仅保存哈希。
 var authState = AuthStore.LoadOrCreate();
-if (!string.IsNullOrEmpty(authState.InitialPasswordForThisStart))
+if (!string.IsNullOrEmpty(AuthStore.InitialPasswordForThisStart))
 {
-    Console.WriteLine("\n========== GTB FIRST-TIME INITIAL PASSWORD (SHOW ONCE) ==========\n" + authState.InitialPasswordForThisStart + "\n===============================================================\n");
-    authState.InitialPasswordForThisStart = "";
+    Console.WriteLine("\n========== GTB FIRST-TIME INITIAL PASSWORD (SHOW ONCE) ==========\n" + AuthStore.InitialPasswordForThisStart + "\n===============================================================\n");
+    AuthStore.InitialPasswordForThisStart = "";
 }
 var sessionToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 const string authCookieName = "gtb_auth";
