@@ -1,35 +1,125 @@
-# GalleryToCbxWeb (GTB)
+# GalleryToCbxWeb (GTB) — API Token / 首次初始化版本
 
-独立的 .NET 8 + Playwright 画廊下载服务，保留独立下载管理网页和原登录系统。CBWeb 是日常统一入口，也可以通过 Docker 内部网络调用 GTB API。
+本版本以用户提供的 `GalleryToCbxWeb.zip` 为源码基线，保留原下载管理网页、下载任务逻辑、设置页面和 Playwright/SkiaSharp 依赖，增加独立 Service Token 认证与首次登录强制改密。
 
-## 访问方式
+## 本版本实现
 
-- GTB 管理网页：`http://<iStoreOS-LAN-IP>:8781/`，仅绑定到配置的 LAN IPv4 地址。
-- 登录：使用 `APP_PASSWORD` 配置的密码；服务端签发 HttpOnly `gtb_auth` Cookie，默认有效期 12 小时。
-- CBWeb 后端 API：通过 Docker 网络访问 `http://gtb:8781`，请求携带 `X-GTB-Service-Token`。
-- `APP_PASSWORD` 与 `GTB_SERVICE_TOKEN` 是两套独立凭据。不要把 Service Token 放进浏览器代码。
-- `/health` 仅用于容器健康检查；其它 `/api/*` 路由要求有效的登录 Cookie 或 Service Token。
+- 首次启动时自动生成 20 位随机临时登录密码，并仅在首次初始化的进程标准输出显示一次（可用 `docker logs gallerytocbx` 查看首次启动日志）。
+- 临时密码使用 PBKDF2-SHA256（310,000 次迭代 + 随机盐）保存，不保存明文。
+- 首次登录返回 `mustChangePassword=true`，网页强制修改密码；新密码至少 12 个字符。
+- Service Token 首次启动自动生成 256-bit 随机值（64 位十六进制），仅保存带随机盐的 SHA-256 哈希。
+- 下载管理页面「设置」中增加重新生成 Token 按钮；要求输入当前管理密码；旧 Token 立即失效；新 Token 仅在本次响应显示一次，可复制。
+- 管理网页 API（原 `/api/*`）只接受 HttpOnly Cookie。
+- 服务 API（`/api/v1/*`）只接受 `X-GTB-Service-Token`，Cookie 不可替代 Token。
+- `APP_PASSWORD` 和 `GTB_SERVICE_TOKEN` 不再是启动必需环境变量；认证状态保存在 `/config/auth-state.json`。
 
-## API
+## 重要部署要求
 
-- `GET /health`
-- `POST /api/login`、`POST /api/logout`
-- `GET /api/state`
-- `POST /api/jobs`
-- `POST /api/jobs/{id}/pause`、`resume`、`remove`
-- `POST /api/settings`
-- `GET /api/dirs`、`POST /api/mkdir`
+`/config` 必须映射到持久化目录，否则容器重建后会重新初始化并生成新的临时密码和 Token。
 
-## 环境变量
+GTB 的数据目录建议只映射自己的 staging，不要把整个宿主机 `/mnt` 挂载进 GTB。例：
 
-- `APP_PASSWORD`：GTB 管理网页登录密码，必须设置。
-- `GTB_SERVICE_TOKEN`：CBWeb 与 GTB 之间的随机服务密钥，至少 32 字符。
-- `DATA_DIR=/staging`：任务输出与断点工作目录。
-- `CONFIG_DIR=/config`：下载设置目录。
-- `PORT=8781`。
+```yaml
+services:
+  gallerytocbx:
+    build: .
+    container_name: gallerytocbx
+    restart: unless-stopped
+    ports:
+      - "${GTB_LAN_BIND_IP}:8781:8781"
+    environment:
+      PORT: "8781"
+      DATA_DIR: /staging
+      CONFIG_DIR: /config
+    volumes:
+      - ./staging:/staging
+      - ./config:/config
+    shm_size: "1gb"
+```
 
-## 网络安全
+`.env` 中设置真实 iStoreOS LAN IPv4：
 
-Compose 使用 `GTB_LAN_BIND_IP` 将宿主机 8781 端口绑定到 iStoreOS 的 LAN 地址，而不是 `0.0.0.0`。请勿配置 WAN 地址、路由器端口转发或 Cloudflare Tunnel 到该端口。还应在 iStoreOS 防火墙中限制 8781 仅允许可信 LAN 网段访问。
+```dotenv
+GTB_LAN_BIND_IP=192.168.1.1
+```
 
-GTB 仅写入 staging 和 config volumes，不直接挂载正式漫画库。
+请替换为实际 `br-lan` 地址，并在 iStoreOS 防火墙限制 8781 仅 LAN 可访问。不要为 8781 配置 WAN 端口转发或 Cloudflare Tunnel。
+
+首次启动后查看初始化密码：
+
+```bash
+docker logs gallerytocbx
+```
+
+只在首次创建 `/config/auth-state.json` 时输出临时密码。请立即登录并修改密码。若首次启动日志丢失且临时密码未知，需按管理员密码重置流程处理；不要删除整个 config 目录，因为其中可能还有设置数据。
+
+## API v1 使用手册
+
+所有服务 API 必须在请求头携带：
+
+```http
+X-GTB-Service-Token: <从 GTB 管理页面生成并复制的 Token>
+```
+
+### 连接检测
+
+`GET /api/v1/health`
+
+### 服务信息与能力
+
+`GET /api/v1/info`
+
+### 当前状态与任务
+
+`GET /api/v1/state`
+
+响应包括 `settings`、`dataDir`、`jobs`。任务字段遵循现有 Job 模型：`id`、`url`、`gid`、`title`、`done`、`total`、`status`、`message`、`output`。
+
+### 创建任务
+
+`POST /api/v1/jobs`
+
+```json
+{"url":"https://example.invalid/gallery/123"}
+```
+
+### 暂停、恢复、移除
+
+- `POST /api/v1/jobs/{id}/pause`
+- `POST /api/v1/jobs/{id}/resume`
+- `POST /api/v1/jobs/{id}/remove`
+
+### 下载设置
+
+- `GET /api/v1/settings`
+- `POST /api/v1/settings`
+
+POST 请求体示例：
+
+```json
+{
+  "saveDir": "/staging",
+  "minDelay": 2,
+  "maxDelay": 5,
+  "deleteTemp": true,
+  "autoResumeMinutes": 60
+}
+```
+
+`saveDir` 必须位于容器内 `DATA_DIR` 根目录之下。
+
+### curl 示例
+
+```bash
+curl -H "X-GTB-Service-Token: $GTB_SERVICE_TOKEN" http://gallerytocbx:8781/api/v1/health
+```
+
+401 表示 Token 缺失或无效。管理网页登录 Cookie 不能调用 `/api/v1/*`；Service Token 也不能调用管理页面 API。
+
+## 安全说明与当前限制
+
+- Token 哈希持久化；明文只在首次生成/重新生成的响应中出现一次。服务端不会提供读取 Token 的接口。
+- Token 轮换会立即使旧 Token 失效，因此 CB Server 必须立即更新保存的新 Token。
+- 当前会话 Token 在进程内存中；容器重启后需要重新登录。
+- 当前版本尚未实现下载任务 SQLite 持久化、完整断点续传、下载完成 Webhook、CB Server 网页配对 UI。这些不属于本次 Token/认证改动的已完成范围。
+- 目前只做源码修改和静态检查；需要在有 .NET 8 SDK/Docker 的环境完成构建、API 集成测试和 iStoreOS 实机验收后，才能标记为正式通过。

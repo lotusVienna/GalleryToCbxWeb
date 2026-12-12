@@ -80,6 +80,8 @@
   .login-error { color: var(--danger); font-size: 13px; min-height: 20px; margin-top: 9px; }
   .login-foot { color: var(--muted); text-align: center; font-size: 12px; margin-top: 22px; }
   #btnLogout { font-size: 13px; }
+  .token-box { background: var(--log); border: 1px solid var(--line); border-radius: 8px; padding: 10px; word-break: break-all; font: 12px/1.5 Consolas, monospace; margin-top: 8px; }
+  .token-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
 </style>
 </head>
 <body>
@@ -91,6 +93,20 @@
     <button class="primary login-submit" id="loginSubmit" type="submit">登录</button>
     <div class="login-error" id="loginError" role="alert"></div>
     <div class="login-foot">安全连接 · 本地媒体处理服务</div>
+  </form>
+</div>
+
+<div class="login-screen" id="changePasswordScreen" style="display:none">
+  <form class="login-card" id="changePasswordForm">
+    <div class="login-brand"><div class="logo">E</div><div><h2>首次登录：修改密码</h2><div class="login-subtitle" style="margin:3px 0 0">必须设置自己的管理密码后才能继续</div></div></div>
+    <label class="login-label" for="currentPassword">当前临时密码</label>
+    <input class="login-input" type="password" id="currentPassword" autocomplete="current-password" required>
+    <label class="login-label" for="newPassword" style="margin-top:12px">新密码（至少 12 个字符）</label>
+    <input class="login-input" type="password" id="newPassword" autocomplete="new-password" minlength="12" required>
+    <label class="login-label" for="confirmPassword" style="margin-top:12px">确认新密码</label>
+    <input class="login-input" type="password" id="confirmPassword" autocomplete="new-password" minlength="12" required>
+    <button class="primary login-submit" type="submit" id="changePasswordSubmit">保存新密码</button>
+    <div class="login-error" id="changePasswordError" role="alert"></div>
   </form>
 </div>
 
@@ -148,6 +164,18 @@
 
     <label class="chk"><input type="checkbox" id="sDel"> 校验通过后删除临时图片</label>
 
+    <hr style="border:0;border-top:1px solid var(--line);margin:18px 0">
+    <h3>CB Server 服务连接 Token</h3>
+    <div class="dirline">Token 只保存哈希，无法再次查看。重新生成后旧 Token 立即失效，新 Token 只显示一次。</div>
+    <label class="f">当前登录密码确认</label>
+    <input type="password" id="tokenCurrentPassword" class="login-input" autocomplete="current-password" placeholder="输入当前管理密码">
+    <div class="token-actions"><button class="danger" id="btnRegenerateToken" type="button">重新生成 Token</button></div>
+    <div id="newTokenPanel" hidden>
+      <div class="token-box" id="newTokenValue"></div>
+      <div class="token-actions"><button class="primary" id="btnCopyToken" type="button">复制新 Token</button></div>
+      <div class="dirline">请立即复制到 CB Server。关闭此页面后无法再次查看。</div>
+    </div>
+
     <div class="err" id="sErr"></div>
     <div class="foot">
       <button id="sCancel">取消</button>
@@ -202,6 +230,13 @@ $('#loginForm').addEventListener('submit', async e => {
       throw new Error(message);
     }
     $('#loginPassword').value = '';
+    const data = await r.json();
+    if (data.mustChangePassword) {
+      $('#loginScreen').style.display = 'none';
+      $('#changePasswordScreen').style.display = 'flex';
+      $('#currentPassword').focus();
+      return;
+    }
     showApp();
     await refresh();
   } catch (err) {
@@ -209,6 +244,38 @@ $('#loginForm').addEventListener('submit', async e => {
     $('#loginPassword').select();
   } finally { button.disabled = false; }
 });
+
+$('#changePasswordForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const currentPassword = $('#currentPassword').value;
+  const newPassword = $('#newPassword').value;
+  if (newPassword !== $('#confirmPassword').value) { $('#changePasswordError').textContent = '两次输入的新密码不一致。'; return; }
+  const button = $('#changePasswordSubmit'); button.disabled = true;
+  try {
+    await post('/api/change-password', { currentPassword, newPassword });
+    $('#changePasswordScreen').style.display = 'none';
+    $('#currentPassword').value = $('#newPassword').value = $('#confirmPassword').value = '';
+    showApp(); await refresh();
+  } catch (err) { $('#changePasswordError').textContent = err.message; }
+  finally { button.disabled = false; }
+});
+
+$('#btnRegenerateToken').onclick = async () => {
+  const currentPassword = $('#tokenCurrentPassword').value;
+  if (!currentPassword) { $('#sErr').textContent = '请先输入当前管理密码。'; return; }
+  if (!confirm('重新生成后，旧 Token 将立即失效。确定继续吗？')) return;
+  try {
+    const result = await post('/api/security/token/regenerate', { currentPassword });
+    $('#newTokenValue').textContent = result.token;
+    $('#newTokenPanel').hidden = false;
+    $('#tokenCurrentPassword').value = '';
+    $('#sErr').textContent = '新 Token 已生成。请立即复制并更新 CB Server 配置。';
+  } catch (err) { $('#sErr').textContent = err.message; }
+};
+$('#btnCopyToken').onclick = async () => {
+  try { await navigator.clipboard.writeText($('#newTokenValue').textContent); $('#btnCopyToken').textContent = '已复制'; }
+  catch { $('#sErr').textContent = '浏览器不允许自动复制，请手动选择 Token 复制。'; }
+};
 
 $('#btnLogout').onclick = async () => {
   try { await fetch('/api/logout', { method: 'POST' }); } catch {}

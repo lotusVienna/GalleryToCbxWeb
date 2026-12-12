@@ -13,14 +13,13 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://0.0.0.0:" + (Environment.GetEnvironmentVariable("PORT") ?? "8781"));
 var app = builder.Build();
 
-// GTB 独立网页登录：保留原 APP_PASSWORD + HttpOnly Cookie 会话机制。
-// CBWeb 服务端调用 API 时，使用独立 GTB_SERVICE_TOKEN；两种凭据互不替代。
-var password = Environment.GetEnvironmentVariable("APP_PASSWORD");
-if (string.IsNullOrWhiteSpace(password))
-    throw new InvalidOperationException("APP_PASSWORD must be configured for the GTB LAN management UI.");
-var serviceToken = Environment.GetEnvironmentVariable("GTB_SERVICE_TOKEN") ?? "";
-if (serviceToken.Length < 32)
-    throw new InvalidOperationException("GTB_SERVICE_TOKEN must be configured with at least 32 characters.");
+// GTB 认证：首次启动生成临时密码和 Service Token；仅保存哈希。
+var authState = AuthStore.LoadOrCreate();
+if (!string.IsNullOrEmpty(authState.InitialPasswordForThisStart))
+{
+    Console.WriteLine("\n========== GTB FIRST-TIME INITIAL PASSWORD (SHOW ONCE) ==========\n" + authState.InitialPasswordForThisStart + "\n===============================================================\n");
+    authState.InitialPasswordForThisStart = "";
+}
 var sessionToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 const string authCookieName = "gtb_auth";
 
@@ -29,21 +28,28 @@ app.UseStaticFiles();
 
 app.MapPost("/api/login", (LoginReq r, HttpContext ctx) =>
 {
-    var supplied = Encoding.UTF8.GetBytes(r.Password ?? "");
-    var expected = Encoding.UTF8.GetBytes(password);
-    if (supplied.Length != expected.Length || !CryptographicOperations.FixedTimeEquals(supplied, expected))
+    if (!AuthStore.VerifyPassword(authState, r.Password ?? ""))
         return Results.Json(new { error = "密码不正确，请重试。" }, statusCode: 401);
-
     ctx.Response.Cookies.Append(authCookieName, sessionToken, new CookieOptions
     {
-        HttpOnly = true,
-        Secure = ctx.Request.IsHttps,
-        SameSite = SameSiteMode.Strict,
-        Path = "/",
-        IsEssential = true,
-        Expires = DateTimeOffset.UtcNow.AddHours(12)
+        HttpOnly = true, Secure = ctx.Request.IsHttps, SameSite = SameSiteMode.Strict,
+        Path = "/", IsEssential = true, Expires = DateTimeOffset.UtcNow.AddHours(12)
     });
-    return Results.Ok(new { authenticated = true });
+    return Results.Ok(new { authenticated = true, mustChangePassword = authState.MustChangePassword });
+});
+
+app.MapPost("/api/change-password", (ChangePasswordReq r, HttpContext ctx) =>
+{
+    if (!AuthStore.CookieMatches(ctx, authCookieName, sessionToken))
+        return Results.Unauthorized();
+    if (string.IsNullOrEmpty(r.NewPassword) || r.NewPassword.Length < 12)
+        return Results.BadRequest(new { error = "新密码至少需要 12 个字符。" });
+    if (!AuthStore.VerifyPassword(authState, r.CurrentPassword ?? ""))
+        return Results.Json(new { error = "当前密码不正确。" }, statusCode: 401);
+    AuthStore.SetPassword(authState, r.NewPassword);
+    authState.MustChangePassword = false;
+    AuthStore.Save(authState);
+    return Results.Ok(new { changed = true });
 });
 
 app.MapPost("/api/logout", (HttpContext ctx) =>
@@ -52,36 +58,49 @@ app.MapPost("/api/logout", (HttpContext ctx) =>
     return Results.Ok();
 });
 
-// API 接受两种独立认证方式：浏览器管理网页使用 Cookie；CBWeb 后端使用 Service Token。
+// 严格分离：/api/v1/* 只接受 Service Token；管理 API 只接受登录 Cookie。
 app.Use(async (ctx, next) =>
 {
-    if (ctx.Request.Path == "/health" || !ctx.Request.Path.StartsWithSegments("/api") ||
-        ctx.Request.Path.StartsWithSegments("/api/login"))
+    var path = ctx.Request.Path;
+    if (path == "/health" || path == "/api/login" || path == "/api/change-password" || path == "/api/logout" || !path.StartsWithSegments("/api"))
+    { await next(); return; }
+
+    if (path.StartsWithSegments("/api/v1"))
     {
-        await next();
-        return;
+        var supplied = ctx.Request.Headers["X-GTB-Service-Token"].ToString();
+        if (!AuthStore.VerifyServiceToken(authState, supplied))
+        {
+            ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await ctx.Response.WriteAsJsonAsync(new { error = "Service Token 无效。" });
+            return;
+        }
+        await next(); return;
     }
 
-    var suppliedServiceToken = ctx.Request.Headers["X-GTB-Service-Token"].ToString();
-    var serviceBytes = Encoding.UTF8.GetBytes(suppliedServiceToken);
-    var expectedServiceBytes = Encoding.UTF8.GetBytes(serviceToken);
-    var serviceAuthorized = serviceBytes.Length == expectedServiceBytes.Length &&
-        CryptographicOperations.FixedTimeEquals(serviceBytes, expectedServiceBytes);
-
-    var suppliedCookie = ctx.Request.Cookies[authCookieName] ?? "";
-    var cookieBytes = Encoding.UTF8.GetBytes(suppliedCookie);
-    var expectedCookieBytes = Encoding.UTF8.GetBytes(sessionToken);
-    var browserAuthorized = cookieBytes.Length == expectedCookieBytes.Length &&
-        CryptographicOperations.FixedTimeEquals(cookieBytes, expectedCookieBytes);
-
-    if (!serviceAuthorized && !browserAuthorized)
+    if (!AuthStore.CookieMatches(ctx, authCookieName, sessionToken))
     {
         ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
-        await ctx.Response.WriteAsJsonAsync(new { error = "登录已失效或服务认证失败，请重新登录。" });
+        await ctx.Response.WriteAsJsonAsync(new { error = "登录已失效，请重新登录。" });
+        return;
+    }
+    if (authState.MustChangePassword && path != "/api/change-password")
+    {
+        ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await ctx.Response.WriteAsJsonAsync(new { error = "首次登录必须先修改密码。", code = "PASSWORD_CHANGE_REQUIRED" });
         return;
     }
     await next();
 });
+
+// 仅登录管理员可以轮换 Service Token。明文只在本次响应中返回。
+app.MapPost("/api/security/token/regenerate", (RegenerateTokenReq r) =>
+{
+    if (!AuthStore.VerifyPassword(authState, r.CurrentPassword ?? ""))
+        return Results.Json(new { error = "当前登录密码不正确。" }, statusCode: 401);
+    var token = AuthStore.RegenerateServiceToken(authState);
+    return Results.Ok(new { token, warning = "此 Token 只显示这一次，请立即复制并保存到 CB Server。旧 Token 已立即失效。" });
+});
+app.MapGet("/api/security/token/status", () => Results.Ok(new { configured = true, message = "Service Token 已配置；出于安全原因不提供再次查看。" }));
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", service = "gallerytocbx" }));
 
@@ -151,6 +170,25 @@ app.MapPost("/api/mkdir", (MkdirReq r) =>
     catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
 });
 
+// GTB Service API v1：这些路由仅接受 X-GTB-Service-Token，不接受网页登录 Cookie。
+app.MapGet("/api/v1/health", () => Results.Ok(new { status = "ok", service = "gallerytocbx", apiVersion = "v1" }));
+app.MapGet("/api/v1/info", () => Results.Ok(new { service = "gallerytocbx", apiVersion = "v1", capabilities = new[] { "jobs.read", "jobs.create", "jobs.pause", "jobs.resume", "jobs.remove", "settings.read", "settings.write" } }));
+app.MapGet("/api/v1/state", () => Results.Json(new { settings = AppSettings.Current, dataDir = Path.GetFullPath(Cfg.DataDir), jobs = mgr.Snapshot() }));
+app.MapPost("/api/v1/jobs", (AddReq r) =>
+{
+    try { return Results.Json(mgr.Add(r.Url)); }
+    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
+app.MapPost("/api/v1/jobs/{id}/pause", (string id) => { mgr.Pause(id); return Results.Ok(); });
+app.MapPost("/api/v1/jobs/{id}/resume", (string id) => { mgr.Resume(id); return Results.Ok(); });
+app.MapPost("/api/v1/jobs/{id}/remove", (string id) => Results.Json(new { removed = mgr.Remove(id) }));
+app.MapGet("/api/v1/settings", () => Results.Json(AppSettings.Current));
+app.MapPost("/api/v1/settings", (AppSettings s) =>
+{
+    try { s.SaveDir = Cfg.SafePath(s.SaveDir); Directory.CreateDirectory(s.SaveDir); if (s.MaxDelay < s.MinDelay) throw new InvalidOperationException("最大等待不能小于最小等待。"); s.Normalize(); s.Save(); AppSettings.Current = s; return Results.Json(s); }
+    catch (Exception ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
+
 app.Run();
 
 // ───────────────────────── 基础类型 ─────────────────────────
@@ -158,6 +196,110 @@ app.Run();
 record LoginReq(string Password);
 record AddReq(string Url);
 record MkdirReq(string Path, string Name);
+
+record ChangePasswordReq(string CurrentPassword, string NewPassword);
+record RegenerateTokenReq(string CurrentPassword);
+
+static class AuthStore
+{
+    private static readonly string StatePath = Path.Combine(Cfg.ConfigDir, "auth-state.json");
+    private const int Iterations = 310000;
+    public static string InitialPasswordForThisStart = "";
+
+    public static AuthState LoadOrCreate()
+    {
+        Directory.CreateDirectory(Cfg.ConfigDir);
+        if (File.Exists(StatePath))
+        {
+            var existing = JsonSerializer.Deserialize<AuthState>(File.ReadAllText(StatePath));
+            if (existing != null && !string.IsNullOrWhiteSpace(existing.PasswordHash) && !string.IsNullOrWhiteSpace(existing.ServiceTokenHash)) return existing;
+        }
+        var initial = GeneratePassword(20);
+        var state = new AuthState { MustChangePassword = true };
+        SetPassword(state, initial);
+        SetServiceTokenHash(state, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant());
+        Save(state);
+        InitialPasswordForThisStart = initial;
+        return state;
+    }
+
+    public static void SetPassword(AuthState state, string password)
+    {
+        var salt = RandomNumberGenerator.GetBytes(16);
+        var hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, 32);
+        state.PasswordSalt = Convert.ToBase64String(salt);
+        state.PasswordHash = Convert.ToBase64String(hash);
+    }
+
+    public static bool VerifyPassword(AuthState state, string password)
+    {
+        try {
+            var salt = Convert.FromBase64String(state.PasswordSalt);
+            var expected = Convert.FromBase64String(state.PasswordHash);
+            var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, expected.Length);
+            return CryptographicOperations.FixedTimeEquals(actual, expected);
+        } catch { return false; }
+    }
+
+    public static void SetServiceTokenHash(AuthState state, string token)
+    {
+        var salt = RandomNumberGenerator.GetBytes(16);
+        using var sha = SHA256.Create();
+        var input = salt.Concat(Encoding.UTF8.GetBytes(token)).ToArray();
+        state.ServiceTokenSalt = Convert.ToBase64String(salt);
+        state.ServiceTokenHash = Convert.ToBase64String(sha.ComputeHash(input));
+    }
+
+    public static bool VerifyServiceToken(AuthState state, string token)
+    {
+        if (string.IsNullOrEmpty(token)) return false;
+        try {
+            var salt = Convert.FromBase64String(state.ServiceTokenSalt);
+            using var sha = SHA256.Create();
+            var actual = sha.ComputeHash(salt.Concat(Encoding.UTF8.GetBytes(token)).ToArray());
+            return CryptographicOperations.FixedTimeEquals(actual, Convert.FromBase64String(state.ServiceTokenHash));
+        } catch { return false; }
+    }
+
+    public static string RegenerateServiceToken(AuthState state)
+    {
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        SetServiceTokenHash(state, token);
+        Save(state);
+        return token;
+    }
+
+    public static bool CookieMatches(HttpContext ctx, string name, string expected)
+    {
+        var supplied = ctx.Request.Cookies[name] ?? "";
+        var a = Encoding.UTF8.GetBytes(supplied); var b = Encoding.UTF8.GetBytes(expected);
+        return a.Length == b.Length && CryptographicOperations.FixedTimeEquals(a, b);
+    }
+
+    public static void Save(AuthState state)
+    {
+        Directory.CreateDirectory(Cfg.ConfigDir);
+        var tmp = StatePath + ".tmp";
+        File.WriteAllText(tmp, JsonSerializer.Serialize(state, Json.Opt));
+        File.Move(tmp, StatePath, true);
+        try { File.SetUnixFileMode(StatePath, UnixFileMode.UserRead | UnixFileMode.UserWrite); } catch { }
+    }
+
+    private static string GeneratePassword(int length)
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
+        return string.Concat(RandomNumberGenerator.GetBytes(length).Select(b => alphabet[b % alphabet.Length]));
+    }
+}
+
+class AuthState
+{
+    public string PasswordSalt { get; set; } = "";
+    public string PasswordHash { get; set; } = "";
+    public bool MustChangePassword { get; set; }
+    public string ServiceTokenSalt { get; set; } = "";
+    public string ServiceTokenHash { get; set; } = "";
+}
 
 static class Cfg
 {
