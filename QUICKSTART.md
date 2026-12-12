@@ -23,9 +23,10 @@ Use the same two commands. Before the first deployment, prepare the `.env` file 
 COMPOSE_FILE=docker-compose.yml:docker-compose.istoreos.yml
 GTB_BIND_ADDRESS=192.168.100.1
 GTB_PORT=8781
+GTB_HOST_DATA_DIR=/mnt/MyCloudHome/Download
 ```
 
-Replace `192.168.100.1` with the actual LAN bridge IPv4 address. Keep the existing `config/` and `staging/` directories and their contents. They must be writable by the container user UID/GID `10002`. The iStoreOS overlay joins the existing `comicbox_default` network and mounts `/mnt` at `/host-mnt` for the directory browser. The default download destination remains `/staging`.
+Replace `192.168.100.1` with the actual LAN bridge IPv4 address. Keep the existing `config/` directory. Set `GTB_HOST_DATA_DIR` to the exact host directory GTB may use (default `/mnt/MyCloudHome/Download`). Ensure its intended output subdirectory is writable by container UID/GID `10002`. The iStoreOS overlay joins the existing `comicbox_default` network and mounts only the configured host download directory at `/data`. The default download destination is `/data`.
 
 Then, from the directory containing these Compose files and `.env`, run:
 
@@ -38,13 +39,13 @@ No deployment or startup helper script is required. Compose reads `COMPOSE_FILE`
 
 ## Persistence and safety
 
-- Standalone Linux uses named volumes `gtb_config` and `gtb_staging`.
-- iStoreOS uses the existing local `config/` and `staging/` directories to preserve its deployment data.
+- Standalone Linux uses named volumes `gtb_config` and `gtb_data`.
+- iStoreOS uses the existing local `config/` directory and the configured host data directory `GTB_HOST_DATA_DIR`.
 - Do not run `docker compose down -v` unless you intentionally want to delete named volumes.
 - Restrict port `8781` to trusted LAN clients. Do not expose the GTB management UI to the public Internet or Cloudflare Tunnel.
-- The iStoreOS `/mnt:/host-mnt:rw` mount grants broad read/write access. Use it only on the intended iStoreOS host and keep application path validation enabled.
+- The iStoreOS overlay exposes only `GTB_HOST_DATA_DIR` to the container as `/data`, rather than the whole host `/mnt`. Keep the host directory permissions restricted to the GTB service user.
 
 
 ### iStoreOS directory browser
 
-The iStoreOS Compose overlay authorizes two directory roots: `/staging` (default download location) and `/host-mnt` (the host `/mnt` bind mount). The directory picker shows both roots as navigation choices. On standalone Linux, `/host-mnt` is not shown unless it is explicitly mounted and added to `BROWSE_ROOTS`. Access is limited to configured roots; symbolic-link traversal is rejected.
+The iStoreOS Compose overlay uses a single authorized root: `/data`. The selected host directory is mounted there. The directory picker cannot navigate outside `/data`; symbolic-link traversal is rejected.

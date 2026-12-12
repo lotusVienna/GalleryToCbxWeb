@@ -1,9 +1,8 @@
-# Optional example for a generic Linux host. Copy/merge this service override
-# only after deciding which host directory GTB is allowed to access.
+# Optional generic Linux host-path override.
+# Set GTB_HOST_DATA_DIR in .env to the one directory GTB may access.
 services:
   gallerytocbx:
     environment:
-      BROWSE_ROOTS: "/staging;/host-downloads"
-      BROWSE_START_PATH: "/host-downloads"
+      DATA_DIR: /data
     volumes:
-      - /srv/downloads:/host-downloads:rw
+      - ${GTB_HOST_DATA_DIR:-/srv/downloads}:/data:rw

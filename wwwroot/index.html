@@ -219,7 +219,7 @@ async function api(path, opt) {
 }
 const post = (p, b) => api(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: b === undefined ? undefined : JSON.stringify(b) });
 
-let settings = null, dataDir = '/staging', browseStartPath = '/staging', browseRoots = ['/staging'], modalOpen = false;
+let settings = null, dataDir = '/data', browseStartPath = '/data', browseRoots = ['/data'], modalOpen = false;
 
 function showApp() {
   $('#loginScreen').style.display = 'none';
@@ -423,7 +423,7 @@ async function browse(path) {
   try {
     const d = await api('/api/dirs?path=' + encodeURIComponent(path));
     bPath = d.path; bParent = d.parent;
-    $('#bRoots').innerHTML = browseRoots.map(root => `<button type="button" data-root="${esc(root)}" class="${d.root === root ? 'active' : ''}">${esc(root === '/host-mnt' ? '宿主机 /mnt' : root)}</button>`).join('');
+    $('#bRoots').innerHTML = browseRoots.map(root => `<button type="button" data-root="${esc(root)}" class="${d.root === root ? 'active' : ''}">${esc(root)}</button>`).join('');
     $('#bCur').textContent = d.path;
     $('#bUp').disabled = !d.parent;
     $('#bDirs').innerHTML = d.dirs.length

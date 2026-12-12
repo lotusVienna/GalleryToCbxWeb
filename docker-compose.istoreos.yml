@@ -1,14 +1,13 @@
-# Optional iStoreOS integration overlay.
-# Use with: docker compose -f docker-compose.yml -f docker-compose.istoreos.yml up -d
+# iStoreOS integration overlay. Configure GTB_HOST_DATA_DIR in .env before first deployment.
+# Only this one host directory is exposed to GTB, mounted as /data.
 services:
   gallerytocbx:
     environment:
-      BROWSE_ROOTS: "/staging;/host-mnt"
-      BROWSE_START_PATH: "/staging"
+      DATA_DIR: /data
+      CONFIG_DIR: /config
     volumes:
-      - ./staging:/staging
+      - ${GTB_HOST_DATA_DIR:-/mnt/MyCloudHome/Download}:/data:rw
       - ./config:/config
-      - /mnt:/host-mnt:rw
     networks:
       - comicbox-backend
 

@@ -16,7 +16,7 @@ Open `http://SERVER-IP:8781` from a trusted LAN. On the first visit, GTB display
 The default Compose file uses Docker named volumes:
 
 - `gtb_config`: authentication, settings and configuration.
-- `gtb_staging`: downloaded files and temporary work.
+- `gtb_data`: the single authorized data/download directory.
 
 These volumes survive container recreation and image upgrades. Do not run `docker compose down -v` unless you intentionally want to delete persistent GTB data.
 
@@ -32,8 +32,7 @@ The standalone default intentionally does not mount the host's `/mnt` or other a
 services:
   gallerytocbx:
     environment:
-      BROWSE_ROOTS: "/staging;/host-downloads"
-      BROWSE_START_PATH: "/host-downloads"
+      DATA_DIR: /data
     volumes:
       - /srv/downloads:/host-downloads:rw
 ```
@@ -48,9 +47,10 @@ The iStoreOS deployment uses the same two native Docker Compose commands as stan
 COMPOSE_FILE=docker-compose.yml:docker-compose.istoreos.yml
 GTB_BIND_ADDRESS=192.168.100.1
 GTB_PORT=8781
+GTB_HOST_DATA_DIR=/mnt/MyCloudHome/Download
 ```
 
-Keep the existing `config/` and `staging/` directories and their contents. They must be writable by container UID/GID `10002`. The overlay attaches GTB to the existing `comicbox_default` network and mounts `/mnt` at `/host-mnt`; the default download destination remains `/staging`.
+Keep the existing `config/` directory. Set `GTB_HOST_DATA_DIR` to the one host directory GTB may access (default `/mnt/MyCloudHome/Download`). The overlay attaches GTB to the existing `comicbox_default` network and mounts only that directory at `/data`. The default download destination is `/data`.
 
 From the directory containing the Compose files and `.env`, deploy or update with:
 
@@ -94,4 +94,4 @@ The source package must pass a .NET 8 build, container build, API tests, and iSt
 
 ### iStoreOS directory browser
 
-The iStoreOS Compose overlay authorizes two directory roots: `/staging` (default download location) and `/host-mnt` (the host `/mnt` bind mount). The directory picker shows both roots as navigation choices. On standalone Linux, `/host-mnt` is not shown unless it is explicitly mounted and added to `BROWSE_ROOTS`. Access is limited to configured roots; symbolic-link traversal is rejected.
+GTB uses one authorized data root: `/data`. On iStoreOS, `GTB_HOST_DATA_DIR` selects the single host directory mounted there. The directory picker cannot navigate outside `/data`; symbolic-link traversal is rejected.

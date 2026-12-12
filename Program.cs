@@ -371,29 +371,12 @@ class AuthState
 
 static class Cfg
 {
-    public static string DataDir = Path.GetFullPath(Environment.GetEnvironmentVariable("DATA_DIR") ?? "/staging");
+    // Single-root storage model: all browsing, folder creation and downloads stay under DATA_DIR.
+    // The host directory is mounted to this one container path (normally /data).
+    public static string DataDir = Path.GetFullPath(Environment.GetEnvironmentVariable("DATA_DIR") ?? "/data");
     public static string ConfigDir = Path.GetFullPath(Environment.GetEnvironmentVariable("CONFIG_DIR") ?? "/config");
-    // Optional additional host paths, configured as a semicolon-separated list.
-    // Example: BROWSE_ROOTS=/staging;/host-mnt
-    public static string[] BrowseRoots => (new[] { DataDir })
-        .Concat((Environment.GetEnvironmentVariable("BROWSE_ROOTS") ?? "")
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(Path.GetFullPath))
-        .Distinct(StringComparer.Ordinal)
-        .Where(Directory.Exists)
-        .ToArray();
-    public static string BrowseStartPath
-    {
-        get
-        {
-            var requested = Environment.GetEnvironmentVariable("BROWSE_START_PATH");
-            if (!string.IsNullOrWhiteSpace(requested))
-            {
-                try { return SafePath(requested); } catch { }
-            }
-            return DataDir;
-        }
-    }
+    public static string[] BrowseRoots => Directory.Exists(DataDir) ? new[] { DataDir } : Array.Empty<string>();
+    public static string BrowseStartPath => DataDir;
 
     public static bool IsWithinRoot(string path, string root)
     {

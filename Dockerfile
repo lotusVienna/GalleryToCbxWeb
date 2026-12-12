@@ -11,9 +11,9 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /publish ./
-ENV DATA_DIR=/staging CONFIG_DIR=/config PORT=8781
-RUN mkdir -p /staging /config && useradd --system --uid 10002 --create-home gtb \
-    && chown -R 10002:10002 /app /staging /config
+ENV DATA_DIR=/data CONFIG_DIR=/config PORT=8781
+RUN mkdir -p /data /config && useradd --system --uid 10002 --create-home gtb \
+    && chown -R 10002:10002 /app /data /config
 USER 10002:10002
 EXPOSE 8781
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

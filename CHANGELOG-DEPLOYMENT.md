@@ -14,7 +14,7 @@ No custom startup or deployment helper scripts are part of the deployment workfl
 ## Standalone Linux defaults
 
 - Default Compose pulls `lotusvienna/gallerytocbx-web:latest`; no local source build is required.
-- Uses Docker named volumes for `/config` and `/staging`.
+- Uses Docker named volumes for `/config` and the single data root `/data`.
 - Default port is `8781`; bind address and host port are configurable.
 - No host filesystem directory and no CB Server network are mounted by default.
 
@@ -23,7 +23,7 @@ No custom startup or deployment helper scripts are part of the deployment workfl
 - `docker-compose.istoreos.yml` overlays the default Compose configuration.
 - Set `COMPOSE_FILE=docker-compose.yml:docker-compose.istoreos.yml` in `.env`; Compose then loads the overlay automatically while preserving the same two commands.
 - Set `GTB_BIND_ADDRESS` to the actual LAN bridge IP before first deployment.
-- The overlay binds the existing host `config` and `staging` directories, mounts `/mnt` at `/host-mnt`, and joins the existing `comicbox_default` network.
+- The overlay binds the existing host `config` directory, mounts only `GTB_HOST_DATA_DIR` at `/data`, and joins the existing `comicbox_default` network.
 - Existing `config/` and `staging/` contents must be preserved and writable by UID/GID `10002`.
 - The iStoreOS overlay is not the default for new Linux installations.
 
@@ -51,4 +51,4 @@ The Settings UI uses the generic label “Service Access Token”. The current b
 
 ### iStoreOS directory browser
 
-The iStoreOS Compose overlay authorizes two directory roots: `/staging` (default download location) and `/host-mnt` (the host `/mnt` bind mount). The directory picker shows both roots as navigation choices. On standalone Linux, `/host-mnt` is not shown unless it is explicitly mounted and added to `BROWSE_ROOTS`. Access is limited to configured roots; symbolic-link traversal is rejected.
+The iStoreOS Compose overlay uses a single authorized root: `/data`. The selected host directory is mounted there. The directory picker cannot navigate outside `/data`; symbolic-link traversal is rejected.
