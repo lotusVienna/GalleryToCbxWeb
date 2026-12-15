@@ -468,6 +468,7 @@ class AppSettings
 
 class GalleryMeta
 {
+    public DateTimeOffset CreatedAtUtc { get; set; }
     public string Url { get; set; } = "";
     public string Gid { get; set; } = "";
     public string Title { get; set; } = "";
@@ -513,6 +514,7 @@ class Job
     public string Status { get; set; } = "queued"; // queued running paused waiting done error
     public string Message { get; set; } = "";
     public string Output { get; set; } = "";
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public CancellationTokenSource Cts { get; set; }
 }
 
@@ -546,7 +548,10 @@ class JobManager
                     _jobs.Add(new Job
                     {
                         Id = NewId(), Url = st.Meta.Url, Gid = st.Meta.Gid, Title = st.Meta.Title,
-                        Done = st.Files.Count, Total = st.Meta.Total, Status = "paused", Message = "上次未完成，可继续"
+                        Done = st.Files.Count, Total = st.Meta.Total, Status = "paused", Message = "上次未完成，可继续",
+                        CreatedAtUtc = st.Meta.CreatedAtUtc != default
+                            ? st.Meta.CreatedAtUtc
+                            : new DateTimeOffset(Directory.GetCreationTimeUtc(d), TimeSpan.Zero)
                     });
                 }
                 catch { }
@@ -572,7 +577,7 @@ class JobManager
                 else if (ex.Status == "done") throw new InvalidOperationException("这本已经下载完成；如需重新下载，请先移除这条记录。");
                 return Dto(ex);
             }
-            var j = new Job { Id = NewId(), Url = norm, Gid = gid, Title = norm, Status = "queued" };
+            var j = new Job { Id = NewId(), Url = norm, Gid = gid, Title = norm, Status = "queued", CreatedAtUtc = DateTimeOffset.UtcNow };
             _jobs.Add(j);
             _signal.Release();
             return Dto(j);
@@ -618,10 +623,10 @@ class JobManager
 
     public object Snapshot()
     {
-        lock (_lock) return _jobs.Select(Dto).ToList();
+        lock (_lock) return _jobs.OrderByDescending(j => j.CreatedAtUtc).Select(Dto).ToList();
     }
 
-    static object Dto(Job j) => new { id = j.Id, url = j.Url, title = j.Title, done = j.Done, total = j.Total, status = j.Status, message = j.Message, output = j.Output };
+    static object Dto(Job j) => new { id = j.Id, url = j.Url, title = j.Title, done = j.Done, total = j.Total, status = j.Status, message = j.Message, output = j.Output, createdAtUtc = j.CreatedAtUtc };
 
     public List<string> Logs(int n)
     {
@@ -660,7 +665,7 @@ class JobManager
             try
             {
                 var dl = new Downloader(settings, msg => Log(j, msg), (d, t, title) => { j.Done = d; j.Total = t; j.Title = title; });
-                j.Output = await dl.RunAsync(j.Url, j.Cts.Token);
+                j.Output = await dl.RunAsync(j.Url, j.Cts.Token, j.CreatedAtUtc);
                 j.Status = "done";
                 j.Message = "已生成：" + Path.GetFileName(j.Output);
                 Log(j, "完成 ✔ " + j.Output);
@@ -715,7 +720,7 @@ class Downloader
         S = s; Log = log; Progress = progress;
     }
 
-    public async Task<string> RunAsync(string url, CancellationToken ct)
+    public async Task<string> RunAsync(string url, CancellationToken ct, DateTimeOffset createdAtUtc)
     {
         var m = Regex.Match(url, @"/g/(\d+)/([0-9a-f]+)", RegexOptions.IgnoreCase);
         if (!m.Success) throw new InvalidOperationException("地址格式不对。");
@@ -733,6 +738,12 @@ class Downloader
             if (st?.Meta != null && st.Meta.Total > 0 && st.Meta.PageLinks.Count == st.Meta.Total)
                 Log($"发现未完成的进度：{CountDone(st, work)}/{st.Meta.Total}，将继续下载。");
             else st = null;
+        }
+
+        if (st?.Meta != null && st.Meta.CreatedAtUtc == default)
+        {
+            st.Meta.CreatedAtUtc = createdAtUtc;
+            File.WriteAllText(statePath, JsonSerializer.Serialize(st, Json.Opt));
         }
 
         bool needBrowser = st == null || CountDone(st, work) < st.Meta.Total;
@@ -756,6 +767,7 @@ class Downloader
             {
                 Log("读取画廊信息 …");
                 var meta = await FetchMeta(page, galleryUrl, gid, ct);
+                meta.CreatedAtUtc = createdAtUtc;
                 st = new WorkState { Meta = meta };
                 File.WriteAllText(statePath, JsonSerializer.Serialize(st, Json.Opt));
                 Log($"标题：{meta.Title}　共 {meta.Total} 页");
@@ -888,6 +900,7 @@ class Downloader
         first.Rows.TryGetValue("Language", out var lang);
         return new GalleryMeta
         {
+            CreatedAtUtc = DateTimeOffset.UtcNow,
             Url = url,
             Gid = gid,
             Title = first.Title,

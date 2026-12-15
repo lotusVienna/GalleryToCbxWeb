@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gallery → CBX</title>
+<link rel="icon" type="image/png" href="/gtb-icon.png?v=2">
 <style>
   :root {
     --bg: #f4f6f8; --card: #ffffff; --text: #1f2933; --muted: #6b7785; --line: #dde2e8;
@@ -16,7 +17,7 @@
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Microsoft YaHei UI", system-ui, sans-serif; }
   .wrap { max-width: 860px; margin: 0 auto; padding: 20px 16px 40px; }
   header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
-  .logo { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(#34b262, #1e8048); display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 22px; }
+  .logo { width: 38px; height: 38px; border-radius: 10px; display: block; object-fit: cover; flex: 0 0 auto; }
   h1 { font-size: 20px; margin: 0; flex: 1; }
   button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 7px 14px; border-radius: 8px; }
   button:hover { border-color: var(--accent); }
@@ -31,6 +32,7 @@
   input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .job-top { display: flex; gap: 10px; align-items: flex-start; }
   .job-title { flex: 1; font-weight: 600; word-break: break-all; }
+  .job-created { color: var(--muted); font-size: 12px; margin-top: 3px; }
   .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
   .badge.running { color: var(--accent); border-color: var(--accent); }
   .badge.waiting { color: var(--warn); border-color: var(--warn); }
@@ -74,7 +76,7 @@
   .login-screen { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 22px; background: radial-gradient(circle at 50% 0%, rgba(47,174,95,.16), transparent 42%), var(--bg); }
   .login-card { width: 100%; max-width: 390px; padding: 30px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 24px 70px rgba(0,0,0,.18); }
   .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
-  .login-brand .logo { width: 48px; height: 48px; font-size: 25px; }
+  .login-brand .logo { width: 48px; height: 48px; }
   .login-card h2 { color: var(--text); font-size: 22px; margin: 0 0 5px; }
   .login-subtitle { color: var(--muted); font-size: 13px; margin-bottom: 22px; }
   .login-label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 7px; }
@@ -90,7 +92,7 @@
 <body>
 <div class="login-screen" id="setupScreen" style="display:none">
   <form class="login-card" id="setupForm">
-    <div class="login-brand"><div class="logo">E</div><div><h2>欢迎使用 GTB</h2><div class="login-subtitle" style="margin:3px 0 0">首次使用 · 创建管理员密码</div></div></div>
+    <div class="login-brand"><img class="logo" src="/gtb-icon.png?v=2" alt="GTB"><div><h2>欢迎使用 GTB</h2><div class="login-subtitle" style="margin:3px 0 0">首次使用 · 创建管理员密码</div></div></div>
     <p class="login-subtitle">这是首次初始化。请设置自己的管理员密码，不需要临时密码。</p>
     <label class="login-label" for="setupPassword">管理员密码（至少 12 个字符）</label>
     <input class="login-input" type="password" id="setupPassword" autocomplete="new-password" minlength="12" required>
@@ -104,7 +106,7 @@
 
 <div class="login-screen" id="loginScreen">
   <form class="login-card" id="loginForm">
-    <div class="login-brand"><div class="logo">E</div><div><h2>欢迎使用 GTB</h2><div class="login-subtitle" style="margin:3px 0 0">Gallery → CBX</div></div></div>
+    <div class="login-brand"><img class="logo" src="/gtb-icon.png?v=2" alt="GTB"><div><h2>欢迎使用 GTB</h2><div class="login-subtitle" style="margin:3px 0 0">Gallery → CBX</div></div></div>
     <label class="login-label" for="loginPassword">访问密码</label>
     <input class="login-input" type="password" id="loginPassword" autocomplete="current-password" placeholder="请输入访问密码" required>
     <button class="primary login-submit" id="loginSubmit" type="submit">登录</button>
@@ -115,7 +117,7 @@
 
 <div class="login-screen" id="changePasswordScreen" style="display:none">
   <form class="login-card" id="changePasswordForm">
-    <div class="login-brand"><div class="logo">E</div><div><h2>首次登录：修改密码</h2><div class="login-subtitle" style="margin:3px 0 0">必须设置自己的管理密码后才能继续</div></div></div>
+    <div class="login-brand"><img class="logo" src="/gtb-icon.png?v=2" alt="GTB"><div><h2>首次登录：修改密码</h2><div class="login-subtitle" style="margin:3px 0 0">必须设置自己的管理密码后才能继续</div></div></div>
     <label class="login-label" for="currentPassword">当前临时密码</label>
     <input class="login-input" type="password" id="currentPassword" autocomplete="current-password" required>
     <label class="login-label" for="newPassword" style="margin-top:12px">新密码（至少 12 个字符）</label>
@@ -129,7 +131,7 @@
 
 <div class="wrap" id="appShell" hidden>
   <header>
-    <div class="logo">E</div>
+    <img class="logo" src="/gtb-icon.png?v=2" alt="GTB">
     <h1>Gallery → CBX</h1>
     <button id="btnSettings">设置</button>
     <button id="btnLogout">退出登录</button>
@@ -344,6 +346,13 @@ async function refresh() {
   }
 }
 
+function formatCreatedAt(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+}
+
 function renderJobs(jobs) {
   const box = $('#jobs');
   if (!jobs.length) { box.innerHTML = '<div class="card empty">还没有任务，粘贴画廊地址后点“添加”。</div>'; return; }
@@ -354,7 +363,7 @@ function renderJobs(jobs) {
     if (j.status === 'paused' || j.status === 'error') btns += `<button class="primary" data-a="resume" data-id="${j.id}">继续</button>`;
     if (j.status !== 'running' && j.status !== 'waiting') btns += `<button class="danger" data-a="remove" data-id="${j.id}" data-st="${j.status}">移除</button>`;
     return `<div class="card">
-      <div class="job-top"><div class="job-title">${esc(j.title)}</div><span class="badge ${j.status}">${STATUS[j.status] || j.status}</span></div>
+      <div class="job-top"><div style="flex:1;min-width:0"><div class="job-title">${esc(j.title)}</div><div class="job-created">添加时间：${formatCreatedAt(j.createdAtUtc)}</div></div><span class="badge ${j.status}">${STATUS[j.status] || j.status}</span></div>
       <div class="bar"><div style="width:${j.status === 'done' ? 100 : pct}%"></div></div>
       <div class="job-meta"><span>${j.done} / ${j.total || '?'}</span><span class="msg">${esc(j.message)}</span><div class="actions">${btns}</div></div>
     </div>`;
